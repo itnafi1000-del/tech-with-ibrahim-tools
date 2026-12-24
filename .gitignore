@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-ssr/
+.wrangler/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+public/vendor/
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.log
+.DS_Store
+Thumbs.db
