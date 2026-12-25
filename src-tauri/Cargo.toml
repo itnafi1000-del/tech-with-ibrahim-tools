@@ -1,0 +1,29 @@
+[package]
+name = "tech-with-ibrahim-tools"
+version = "1.0.0"
+description = "Tech With Ibrahim Tools - Offline-First Windows Desktop Shop OS"
+authors = ["MD Ibrahim Talukder"]
+edition = "2021"
+
+[lib]
+name = "tech_with_ibrahim_tools_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-notification = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+base64 = "0.22"
+rand = "0.8"
+ureq = { version = "2", features = ["json"] }
+
+[dev-dependencies]
+tempfile = "3"

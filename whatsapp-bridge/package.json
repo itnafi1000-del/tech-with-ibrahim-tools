@@ -1,0 +1,23 @@
+{
+  "name": "twi-whatsapp-bridge",
+  "private": true,
+  "version": "1.0.0",
+  "type": "commonjs",
+  "scripts": {
+    "build": "esbuild src/server.ts --bundle --platform=node --target=node22 --outfile=dist/bridge.cjs --external:sharp --external:jimp --external:link-preview-js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hapi/boom": "^10.0.1",
+    "@whiskeysockets/baileys": "^6.7.16",
+    "pdf-lib": "^1.17.1",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.8",
+    "@types/qrcode": "^1.5.5",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.2"
+  }
+}

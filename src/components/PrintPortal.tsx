@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import ReactDOM from 'react-dom';
 import { Printer } from 'lucide-react';
+import { useCustomer } from '../context/CustomerContext';
 
 export type PaperSize =
   | 'A4'
@@ -25,6 +26,8 @@ export interface PrintPortalProps {
   className?: string;
   triggerLabel?: string;
   onBeforePrint?: () => void;
+  toolSlug?: string;
+  archiveSummary?: string;
 }
 
 export function PrintPortal({
@@ -33,8 +36,11 @@ export function PrintPortal({
   className = '',
   triggerLabel,
   onBeforePrint,
+  toolSlug,
+  archiveSummary,
 }: PrintPortalProps) {
   const [printRoot, setPrintRoot] = useState<HTMLElement | null>(null);
+  const { savePrintSnapshot } = useCustomer();
 
   useEffect(() => {
     let el = document.getElementById('print-root');
@@ -60,6 +66,7 @@ export function PrintPortal({
 
   const handlePrint = () => {
     onBeforePrint?.();
+    void savePrintSnapshot(paperSize, toolSlug, archiveSummary);
     window.print();
   };
 

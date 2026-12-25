@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
-import { Home, Store, X } from 'lucide-react';
+import { Home, MessageCircle, Store, Users, X } from 'lucide-react';
 import { getToolsBySuite, TOOL_SUITES, TOOLS } from '../../data/tools';
 import { ToolIcon } from '../ToolIcon';
 
@@ -47,6 +47,42 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
           </span>
           <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:bg-indigo-900/70 dark:text-indigo-200">
             F1-F8
+          </span>
+        </Link>
+
+        <Link
+          to="/customers"
+          onClick={onCloseMobile}
+          className={`flex items-center justify-between rounded-xl px-3 py-2 text-sm font-medium transition ${
+            location.pathname === '/customers'
+              ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+              : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/70'
+          }`}
+        >
+          <span className="flex items-center gap-2.5">
+            <Users className="h-4 w-4" aria-hidden="true" />
+            <span>Customers &amp; Prints</span>
+          </span>
+          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-900/70 dark:text-amber-200">
+            Archive
+          </span>
+        </Link>
+
+        <Link
+          to="/whatsapp"
+          onClick={onCloseMobile}
+          className={`flex items-center justify-between rounded-xl px-3 py-2 text-sm font-medium transition ${
+            location.pathname === '/whatsapp'
+              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+              : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/70'
+          }`}
+        >
+          <span className="flex items-center gap-2.5">
+            <MessageCircle className="h-4 w-4 text-emerald-500" aria-hidden="true" />
+            <span>WhatsApp Hub</span>
+          </span>
+          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-900/70 dark:text-emerald-200">
+            AI
           </span>
         </Link>
       </div>

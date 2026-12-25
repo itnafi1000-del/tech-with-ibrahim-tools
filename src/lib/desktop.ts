@@ -1,0 +1,607 @@
+import { getShopValue, setShopValue } from './storage';
+
+export interface WorkspaceInfo {
+  workspacePath: string;
+  customersDir: string;
+  totalCustomers: number;
+}
+
+export interface CustomerIndexEntry {
+  id: string;
+  name: string;
+  phone: string;
+  folderName: string;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+  printCount: number;
+  fileCount: number;
+}
+
+export interface CustomerRecord {
+  id: string;
+  category: 'prints' | 'whatsapp' | 'exports' | 'uploads';
+  fileName: string;
+  relativePath: string;
+  fullPath: string;
+  mimeType: string;
+  sizeBytes: number;
+  toolSlug?: string;
+  paperSize?: string;
+  summary?: string;
+  createdAt: string;
+}
+
+export interface CustomerProfile extends CustomerIndexEntry {
+  records: CustomerRecord[];
+}
+
+export interface CustomerDetail {
+  profile: CustomerProfile;
+  folderPath: string;
+}
+
+export interface ShopServiceItem {
+  id: string;
+  name: string;
+  price: string;
+  enabled: boolean;
+  keywords: string[];
+  notes: string;
+}
+
+export interface ShopContextData {
+  shopName: string;
+  ownerName: string;
+  address: string;
+  phone: string;
+  paymentNumbers: { bkash: string; nagad: string; rocket: string };
+  openingHours: string;
+  weeklyOffDay: string;
+  services: ShopServiceItem[];
+  customRules: string;
+  replyMode: 'off' | 'draft' | 'auto';
+  aiProvider: 'local' | 'gemini' | 'openai' | 'ollama';
+  apiKey: string;
+  model: string;
+  ollamaUrl: string;
+  autoReplyOnAccept: boolean;
+}
+
+export interface WhatsAppStatus {
+  connectionState: 'disconnected' | 'connecting' | 'qr' | 'connected';
+  qrDataUrl: string | null;
+  connectedPhone: string | null;
+  connectedName: string | null;
+  lastError?: string | null;
+  pendingPrintJobs?: number;
+}
+
+export interface ParsedPrintOrder {
+  jobKind: string;
+  pageRange: string;
+  pages: number[];
+  copies: number;
+  colorMode: 'bw' | 'color';
+  paperSize: 'A4' | '4R' | '5R';
+  confidence: number;
+  summary: string;
+  estimatedCostBdt: number | null;
+  rawText: string;
+}
+
+export interface WhatsAppMessage {
+  id: string;
+  customerPhone: string;
+  customerName: string;
+  direction: 'in' | 'out';
+  text: string;
+  timestamp: string;
+  filePath?: string;
+  fileName?: string;
+  mimeType?: string;
+  pageCount?: number;
+  aiDraftReply?: string;
+  aiReplied?: boolean;
+  printJobId?: string;
+}
+
+export interface WhatsAppFileRecord {
+  id: string;
+  customerId: string;
+  customerPhone: string;
+  customerName: string;
+  fileName: string;
+  savedPath: string;
+  mimeType: string;
+  sizeBytes: number;
+  pageCount?: number;
+  caption?: string;
+  receivedAt: string;
+}
+
+export interface WhatsAppPrintJob {
+  id: string;
+  status: 'pending' | 'approved' | 'dismissed';
+  customerId: string;
+  customerPhone: string;
+  customerName: string;
+  filePath: string;
+  fileName: string;
+  mimeType: string;
+  pageCount?: number;
+  order: ParsedPrintOrder;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WhatsAppStatePayload {
+  status: WhatsAppStatus;
+  messages: WhatsAppMessage[];
+  files: WhatsAppFileRecord[];
+  printJobs: WhatsAppPrintJob[];
+}
+
+export const DEFAULT_SHOP_CONTEXT: ShopContextData = {
+  shopName: 'Tech With Ibrahim Studio',
+  ownerName: 'Ibrahim',
+  address: 'Dhaka, Bangladesh',
+  phone: '01700000000',
+  paymentNumbers: { bkash: '', nagad: '', rocket: '' },
+  openingHours: '9:00 AM - 10:00 PM',
+  weeklyOffDay: 'Friday',
+  services: [
+    {
+      id: 'bw-print',
+      name: 'B&W Print / Photocopy',
+      price: 'BDT 3 per page',
+      enabled: true,
+      keywords: ['print', 'bw', 'photocopy', 'xerox', 'sadakalo'],
+      notes: '',
+    },
+    {
+      id: 'color-print',
+      name: 'Color Print',
+      price: 'BDT 10 per page',
+      enabled: true,
+      keywords: ['color', 'colour', 'rongin'],
+      notes: '',
+    },
+    {
+      id: 'passport-photo',
+      name: 'Passport Photo (4 pcs)',
+      price: 'BDT 50',
+      enabled: true,
+      keywords: ['passport', 'photo', 'stamp', 'chobi'],
+      notes: 'Ready in 5 minutes',
+    },
+    {
+      id: 'cv-compose',
+      name: 'CV Compose & Print',
+      price: 'BDT 80',
+      enabled: true,
+      keywords: ['cv', 'resume', 'biodata'],
+      notes: '',
+    },
+    {
+      id: 'govt-job-apply',
+      name: 'Online Govt Job Apply',
+      price: 'BDT 50 service charge',
+      enabled: true,
+      keywords: ['job', 'apply', 'teletalk', 'chakri', 'abedon'],
+      notes: '',
+    },
+    {
+      id: 'passport-apply',
+      name: 'E-Passport Online Application',
+      price: 'Not offered',
+      enabled: false,
+      keywords: ['e-passport', 'passport apply'],
+      notes: '',
+    },
+  ],
+  customRules: 'Passport photos are ready in 5 minutes. We do not offer home delivery.',
+  replyMode: 'draft',
+  aiProvider: 'local',
+  apiKey: '',
+  model: '',
+  ollamaUrl: 'http://127.0.0.1:11434',
+  autoReplyOnAccept: true,
+};
+
+const WEB_CUSTOMERS_KEY = 'twi:shop:web-customers';
+const WEB_RECORDS_KEY = 'twi:shop:web-customer-records';
+const WEB_SNAPSHOTS_KEY = 'twi:shop:web-print-snapshots';
+const WEB_CONTEXT_KEY = 'twi:shop:context';
+
+export function isDesktopApp(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)
+  );
+}
+
+async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<T>(cmd, args);
+}
+
+const PAPER_CSS: Record<string, string> = {
+  A4: '210mm 297mm',
+  'A4-landscape': '297mm 210mm',
+  '4R': '101.6mm 152.4mm',
+  '5R': '127mm 177.8mm',
+  '80mm': '80mm auto',
+  '58mm': '58mm auto',
+};
+
+export function capturePrintRootSnapshot(paperSize: string): string {
+  const printRoot = document.getElementById('print-root');
+  if (!printRoot) return '';
+
+  const clone = printRoot.cloneNode(true) as HTMLElement;
+  const origCanvases = printRoot.querySelectorAll('canvas');
+  const cloneCanvases = clone.querySelectorAll('canvas');
+
+  origCanvases.forEach((canvas, idx) => {
+    const target = cloneCanvases[idx];
+    if (!target) return;
+    try {
+      const dataUrl = canvas.toDataURL('image/png');
+      const img = document.createElement('img');
+      img.src = dataUrl;
+      img.style.width = canvas.style.width || `${canvas.width}px`;
+      img.style.height = canvas.style.height || `${canvas.height}px`;
+      img.className = canvas.className;
+      target.replaceWith(img);
+    } catch {
+      // leave canvas as-is if tainted
+    }
+  });
+
+  const pageSpec = PAPER_CSS[paperSize] || '210mm 297mm';
+  const styles = Array.from(document.querySelectorAll('style'))
+    .map((s) => s.textContent || '')
+    .join('\n');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Archived Print - ${paperSize}</title>
+<style>
+${styles}
+@page { size: ${pageSpec}; margin: 0; }
+body { margin: 0; background: #fff; color: #0f172a; }
+.print-portal-sheet { display: block !important; }
+</style>
+</head>
+<body>${clone.innerHTML}</body>
+</html>`;
+}
+
+export async function desktopGetWorkspace(): Promise<WorkspaceInfo> {
+  if (isDesktopApp()) {
+    return tauriInvoke<WorkspaceInfo>('get_shop_workspace');
+  }
+  const list = await getShopValue<CustomerIndexEntry[]>(WEB_CUSTOMERS_KEY, []);
+  return {
+    workspacePath: 'Browser IndexedDB Archive (Install Windows App for Local Folders)',
+    customersDir: 'IndexedDB://twi-shop/customers',
+    totalCustomers: list.length,
+  };
+}
+
+export async function desktopPickAndSetWorkspace(): Promise<WorkspaceInfo | null> {
+  if (!isDesktopApp()) return null;
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const selected = await open({ directory: true, multiple: false, title: 'Select Shop Workspace Folder' });
+  if (!selected || typeof selected !== 'string') return null;
+  return tauriInvoke<WorkspaceInfo>('set_shop_workspace', { path: selected });
+}
+
+export async function desktopListCustomers(query = ''): Promise<CustomerIndexEntry[]> {
+  if (isDesktopApp()) {
+    return tauriInvoke<CustomerIndexEntry[]>('list_customers', { query });
+  }
+  const list = await getShopValue<CustomerIndexEntry[]>(WEB_CUSTOMERS_KEY, []);
+  const q = query.trim().toLowerCase();
+  if (!q) return list;
+  return list.filter(
+    (c) =>
+      c.name.toLowerCase().includes(q) ||
+      c.phone.toLowerCase().includes(q) ||
+      c.notes.toLowerCase().includes(q),
+  );
+}
+
+export async function desktopUpsertCustomer(input: {
+  id?: string;
+  name: string;
+  phone: string;
+  notes?: string;
+}): Promise<CustomerIndexEntry> {
+  if (isDesktopApp()) {
+    return tauriInvoke<CustomerIndexEntry>('upsert_customer', {
+      id: input.id ?? null,
+      name: input.name,
+      phone: input.phone,
+      notes: input.notes ?? '',
+    });
+  }
+  const list = await getShopValue<CustomerIndexEntry[]>(WEB_CUSTOMERS_KEY, []);
+  const phone = input.phone.replace(/\D/g, '');
+  const now = new Date().toISOString();
+  const idx = list.findIndex((c) => (input.id ? c.id === input.id : phone && c.phone === phone));
+  let entry: CustomerIndexEntry;
+  if (idx >= 0) {
+    entry = {
+      ...list[idx],
+      name: input.name.trim(),
+      phone: phone || list[idx].phone,
+      notes: (input.notes ?? list[idx].notes).trim(),
+      updatedAt: now,
+    };
+    list[idx] = entry;
+  } else {
+    entry = {
+      id: input.id || (phone ? `cust_${phone}` : `cust_${Date.now()}`),
+      name: input.name.trim(),
+      phone,
+      folderName: `${input.name.trim().replace(/\s+/g, '_')}_${phone || 'general'}`,
+      notes: (input.notes ?? '').trim(),
+      createdAt: now,
+      updatedAt: now,
+      printCount: 0,
+      fileCount: 0,
+    };
+    list.unshift(entry);
+  }
+  await setShopValue(WEB_CUSTOMERS_KEY, list);
+  return entry;
+}
+
+export async function desktopDeleteCustomer(customerId: string): Promise<void> {
+  if (isDesktopApp()) {
+    await tauriInvoke('delete_customer', { customerId });
+    return;
+  }
+  const list = await getShopValue<CustomerIndexEntry[]>(WEB_CUSTOMERS_KEY, []);
+  await setShopValue(
+    WEB_CUSTOMERS_KEY,
+    list.filter((c) => c.id !== customerId),
+  );
+}
+
+export async function desktopGetCustomerDetail(customerId: string): Promise<CustomerDetail> {
+  if (isDesktopApp()) {
+    return tauriInvoke<CustomerDetail>('get_customer_detail', { customerId });
+  }
+  const list = await getShopValue<CustomerIndexEntry[]>(WEB_CUSTOMERS_KEY, []);
+  const found = list.find((c) => c.id === customerId);
+  if (!found) throw new Error('Customer not found');
+  const allRecords = await getShopValue<Record<string, CustomerRecord[]>>(WEB_RECORDS_KEY, {});
+  return {
+    profile: { ...found, records: allRecords[customerId] ?? [] },
+    folderPath: `IndexedDB://customers/${found.folderName}`,
+  };
+}
+
+export async function desktopSaveCustomerPrint(input: {
+  customerId?: string | null;
+  toolSlug: string;
+  paperSize: string;
+  htmlSnapshot: string;
+  summary?: string;
+}): Promise<CustomerRecord> {
+  if (isDesktopApp()) {
+    return tauriInvoke<CustomerRecord>('save_customer_print', {
+      customerId: input.customerId ?? null,
+      toolSlug: input.toolSlug,
+      paperSize: input.paperSize,
+      htmlSnapshot: input.htmlSnapshot,
+      summary: input.summary ?? null,
+    });
+  }
+  const targetId = input.customerId || 'walk_in_general';
+  let list = await getShopValue<CustomerIndexEntry[]>(WEB_CUSTOMERS_KEY, []);
+  if (!list.some((c) => c.id === targetId)) {
+    const walkIn = await desktopUpsertCustomer({
+      id: 'walk_in_general',
+      name: 'Walk-In General',
+      phone: '',
+      notes: 'Default archive for general prints',
+    });
+    list = await getShopValue<CustomerIndexEntry[]>(WEB_CUSTOMERS_KEY, []);
+    if (!walkIn) throw new Error('Could not create Walk-In archive');
+  }
+  const now = new Date().toISOString();
+  const id = `rec_${Date.now()}`;
+  const fileName = `${now.slice(0, 19).replace(/[:T]/g, '-')}_${input.toolSlug}_${input.paperSize}.html`;
+  const rec: CustomerRecord = {
+    id,
+    category: 'prints',
+    fileName,
+    relativePath: `Prints/${fileName}`,
+    fullPath: `idb://${targetId}/${id}`,
+    mimeType: 'text/html',
+    sizeBytes: input.htmlSnapshot.length,
+    toolSlug: input.toolSlug,
+    paperSize: input.paperSize,
+    summary: input.summary,
+    createdAt: now,
+  };
+  const allRecords = await getShopValue<Record<string, CustomerRecord[]>>(WEB_RECORDS_KEY, {});
+  allRecords[targetId] = [rec, ...(allRecords[targetId] ?? [])];
+  await setShopValue(WEB_RECORDS_KEY, allRecords);
+
+  const snaps = await getShopValue<Record<string, string>>(WEB_SNAPSHOTS_KEY, {});
+  snaps[rec.fullPath] = input.htmlSnapshot;
+  await setShopValue(WEB_SNAPSHOTS_KEY, snaps);
+
+  const updated = list.map((c) =>
+    c.id === targetId
+      ? {
+          ...c,
+          printCount: allRecords[targetId].filter((r) => r.category === 'prints').length,
+          fileCount: allRecords[targetId].length,
+          updatedAt: now,
+        }
+      : c,
+  );
+  await setShopValue(WEB_CUSTOMERS_KEY, updated);
+  return rec;
+}
+
+export async function desktopReadPrintSnapshot(fullPath: string): Promise<string> {
+  if (isDesktopApp()) {
+    return tauriInvoke<string>('read_customer_file_text', { fullPath });
+  }
+  const snaps = await getShopValue<Record<string, string>>(WEB_SNAPSHOTS_KEY, {});
+  return snaps[fullPath] || '';
+}
+
+export async function desktopReadFileBase64(fullPath: string): Promise<string> {
+  if (!isDesktopApp()) {
+    throw new Error('Reading local customer files is available in the Windows Desktop App.');
+  }
+  return tauriInvoke<string>('read_customer_file_base64', { fullPath });
+}
+
+export async function desktopOpenPath(path: string): Promise<void> {
+  if (!isDesktopApp()) return;
+  await tauriInvoke('open_path_in_explorer', { path });
+}
+
+export async function desktopGetShopContext(): Promise<ShopContextData> {
+  if (isDesktopApp()) {
+    return tauriInvoke<ShopContextData>('get_shop_context');
+  }
+  const saved = await getShopValue<ShopContextData>(WEB_CONTEXT_KEY, DEFAULT_SHOP_CONTEXT);
+  return { ...DEFAULT_SHOP_CONTEXT, ...saved };
+}
+
+export async function desktopSaveShopContext(context: ShopContextData): Promise<ShopContextData> {
+  if (isDesktopApp()) {
+    return tauriInvoke<ShopContextData>('save_shop_context', { context });
+  }
+  await setShopValue(WEB_CONTEXT_KEY, context);
+  return context;
+}
+
+export async function desktopNotify(title: string, body: string): Promise<void> {
+  if (isDesktopApp()) {
+    try {
+      await tauriInvoke('send_desktop_notification', { title, body });
+    } catch {
+      // ignore if user muted notifications
+    }
+    return;
+  }
+  if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    new Notification(title, { body });
+  }
+}
+
+export async function waStart(): Promise<WhatsAppStatus> {
+  return tauriInvoke<WhatsAppStatus>('whatsapp_start');
+}
+
+export async function waStop(): Promise<void> {
+  await tauriInvoke('whatsapp_stop');
+}
+
+export async function waLogout(): Promise<void> {
+  await tauriInvoke('whatsapp_logout');
+}
+
+export async function waGetState(): Promise<WhatsAppStatePayload> {
+  if (!isDesktopApp()) {
+    return {
+      status: { connectionState: 'disconnected', qrDataUrl: null, connectedPhone: null, connectedName: null },
+      messages: [],
+      files: [],
+      printJobs: [],
+    };
+  }
+  return tauriInvoke<WhatsAppStatePayload>('whatsapp_get_state');
+}
+
+export async function waApprovePrintJob(jobId: string): Promise<WhatsAppPrintJob> {
+  const res = await tauriInvoke<{ ok: boolean; job: WhatsAppPrintJob }>(
+    'whatsapp_approve_print_job',
+    { jobId },
+  );
+  return res.job;
+}
+
+export async function waDismissPrintJob(jobId: string): Promise<void> {
+  await tauriInvoke('whatsapp_dismiss_print_job', { jobId });
+}
+
+export async function waSendMessage(
+  phone: string,
+  text: string,
+  customerName?: string,
+): Promise<void> {
+  await tauriInvoke('whatsapp_send_message', { phone, text, customerName });
+}
+
+export async function waTestAi(payload: {
+  message: string;
+  fileName?: string;
+  pageCount?: number;
+  shopContext: ShopContextData;
+}): Promise<{
+  parsedOrder: ParsedPrintOrder | null;
+  aiReply: { replyText: string; needsOwner: boolean; providerUsed: string; matchedIntent: string };
+}> {
+  if (isDesktopApp()) {
+    return tauriInvoke('whatsapp_test_ai', {
+      message: payload.message,
+      fileName: payload.fileName ?? null,
+      pageCount: payload.pageCount ?? null,
+      shopContext: payload.shopContext,
+    });
+  }
+  // Browser-safe lightweight preview fallback
+  return {
+    parsedOrder: null,
+    aiReply: {
+      replyText: `${payload.shopContext.shopName}: Desktop WhatsApp bridge runs inside the Windows App (.exe). Your saved Shop Context (${payload.shopContext.services.filter((s) => s.enabled).length} enabled services) will power instant replies there.`,
+      needsOwner: false,
+      providerUsed: 'local',
+      matchedIntent: 'web_preview',
+    },
+  };
+}
+
+export function reprintHtmlSnapshot(html: string): void {
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentDocument || iframe.contentWindow?.document;
+  if (!doc) {
+    iframe.remove();
+    return;
+  }
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  const trigger = () => {
+    try {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+    } finally {
+      window.setTimeout(() => iframe.remove(), 1500);
+    }
+  };
+  window.setTimeout(trigger, 300);
+}

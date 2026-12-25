@@ -5,15 +5,26 @@ import { cloudflare } from '@cloudflare/vite-plugin';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const isGitHubPages = process.env.GITHUB_PAGES === 'true';
+const isTauri = Boolean(process.env.TAURI_ENV_PLATFORM);
+const skipCloudflare = isGitHubPages || isTauri;
 const rawBase = process.env.VITE_BASE_PATH || (isGitHubPages ? '/tech-with-ibrahim-tools/' : '/');
 const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 
 export default defineConfig({
   base,
+  ...(isTauri
+    ? {
+        clearScreen: false,
+        server: {
+          port: 5173,
+          strictPort: true,
+        },
+      }
+    : {}),
   plugins: [
     react(),
     tailwindcss(),
-    ...(isGitHubPages ? [] : [cloudflare({ viteEnvironment: { name: 'worker' } })]),
+    ...(skipCloudflare ? [] : [cloudflare({ viteEnvironment: { name: 'worker' } })]),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icons/*.svg', 'icons/*.png', 'vendor/tesseract/*'],
@@ -106,7 +117,7 @@ export default defineConfig({
       },
     }),
   ],
-  ...(isGitHubPages
+  ...(skipCloudflare
     ? {}
     : {
         environments: {

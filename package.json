@@ -12,10 +12,18 @@
     "cf-typegen": "wrangler types",
     "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "bridge:build": "npm --prefix whatsapp-bridge run build",
+    "rust:test": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "npm run bridge:build && tauri build"
   },
   "dependencies": {
     "@imgly/background-removal": "^1.7.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-notification": "^2.8.1",
+    "@tauri-apps/plugin-opener": "^2.7.3",
     "docx": "^9.5.1",
     "hono": "^4.7.4",
     "idb-keyval": "^6.2.1",
@@ -35,6 +43,7 @@
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.0.0",
     "@tailwindcss/vite": "^4.0.9",
+    "@tauri-apps/cli": "^2.13.1",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.2.0",
     "@types/node": "^22.13.8",

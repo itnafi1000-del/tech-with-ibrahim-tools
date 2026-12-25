@@ -14,6 +14,7 @@ import { Link } from 'react-router-dom';
 import { useNetwork } from '../../context/NetworkContext';
 import { useShop } from '../../context/ShopContext';
 import { useTheme } from '../../context/ThemeContext';
+import { isDesktopApp } from '../../lib/desktop';
 
 interface HeaderProps {
   onOpenSearch: () => void;
@@ -49,7 +50,7 @@ export function Header({
 
           <Link to="/" className="flex items-center gap-2.5">
             <img
-              src="/icons/icon.svg"
+              src={`${import.meta.env.BASE_URL}icons/icon.svg`}
               alt=""
               className="h-8 w-8 rounded-xl shadow-sm"
             />
@@ -138,7 +139,24 @@ export function Header({
             <span className="hidden xl:inline">{themeLabel}</span>
           </button>
 
-          {canInstall ? (
+          {isDesktopApp() ? (
+            <span className="hidden rounded-xl border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 xl:inline dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-300">
+              Desktop App
+            </span>
+          ) : (
+            <a
+              href="https://github.com/itnafi1000-del/tech-with-ibrahim-tools/releases/latest"
+              target="_blank"
+              rel="noreferrer"
+              className="hidden items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 md:inline-flex dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+              title="Download 1-Click Windows Desktop App (.exe)"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Windows App</span>
+            </a>
+          )}
+
+          {canInstall && !isDesktopApp() ? (
             <button
               type="button"
               onClick={() => void promptInstall()}
@@ -147,7 +165,7 @@ export function Header({
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Install App</span>
             </button>
-          ) : isInstalled ? (
+          ) : isInstalled && !isDesktopApp() ? (
             <span className="hidden rounded-xl border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-500 xl:inline dark:border-slate-700 dark:text-slate-400">
               Installed PWA
             </span>
