@@ -8,17 +8,86 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
 }
 
+html {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
 html,
 body {
   font-family: var(--font-sans);
   background-color: #f4f5fa;
-  color: #111322;
+  color: #0f172a;
 }
 
 html.dark,
 html.dark body {
   background-color: #09090e;
   color: #f4f5fb;
+}
+
+/* High-contrast text selection across every surface & theme */
+::selection {
+  background-color: #6355f5;
+  color: #ffffff;
+}
+
+/* Bulletproof readable text contrast for all form inputs, selects & options */
+@layer base {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+  textarea,
+  select {
+    color: #0f172a;
+    caret-color: #4f46e5;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #64748b;
+    opacity: 1;
+  }
+
+  option {
+    background-color: #ffffff;
+    color: #0f172a;
+  }
+
+  html.dark input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+  html.dark textarea,
+  html.dark select {
+    color: #f8fafc;
+    caret-color: #a5b4fc;
+  }
+
+  html.dark input::placeholder,
+  html.dark textarea::placeholder {
+    color: #94a3b8;
+    opacity: 1;
+  }
+
+  html.dark option {
+    background-color: #131320;
+    color: #f8fafc;
+  }
+
+  /* Prevent WebView2/Chromium autofill from washing out typed text */
+  input:-webkit-autofill,
+  textarea:-webkit-autofill,
+  select:-webkit-autofill {
+    -webkit-text-fill-color: #0f172a;
+    transition: background-color 9999s ease-in-out 0s;
+  }
+
+  html.dark input:-webkit-autofill,
+  html.dark textarea:-webkit-autofill,
+  html.dark select:-webkit-autofill {
+    -webkit-text-fill-color: #f8fafc;
+    box-shadow: 0 0 0 1000px #141422 inset;
+    transition: background-color 9999s ease-in-out 0s;
+  }
 }
 
 .font-bangla {
@@ -68,9 +137,9 @@ html.dark .cloud-glass-card {
 }
 
 .cloud-pill-active {
-  background: linear-gradient(90deg, #6355f5 0%, #8b77ff 100%);
+  background: linear-gradient(90deg, #5c4df0 0%, #836eff 100%);
   color: #ffffff !important;
-  box-shadow: 0 8px 24px -6px rgba(111, 92, 255, 0.6);
+  box-shadow: 0 8px 24px -6px rgba(111, 92, 255, 0.55);
 }
 
 .cloud-progress-fill {
@@ -86,10 +155,15 @@ html.dark .cloud-glass-card {
   box-shadow: 0 16px 34px -16px rgba(99, 85, 245, 0.6);
 }
 
-/* Crisp scrollbars */
+/* Independent pane scrollbars (sleek, subtle, clearly usable) */
+.pane-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(111, 92, 255, 0.35) transparent;
+}
+
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -102,7 +176,7 @@ html.dark .cloud-glass-card {
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(99, 85, 245, 0.65);
+  background: rgba(99, 85, 245, 0.7);
 }
 
 html.dark ::-webkit-scrollbar-thumb {
@@ -110,5 +184,5 @@ html.dark ::-webkit-scrollbar-thumb {
 }
 
 html.dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(139, 119, 255, 0.65);
+  background: rgba(139, 119, 255, 0.7);
 }

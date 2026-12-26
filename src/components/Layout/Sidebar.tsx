@@ -64,9 +64,10 @@ export function Sidebar({
 
   const iconRail = (
     <div
-      className="cloud-rail-surface hidden w-14 shrink-0 flex-col items-center justify-between border-r border-slate-200 py-3 lg:flex dark:border-white/[0.06]"
+      className="cloud-rail-surface pane-scroll hidden h-full w-14 shrink-0 overflow-x-hidden overflow-y-auto overscroll-contain border-r border-slate-200 lg:block dark:border-white/[0.06]"
       aria-label="Quick Icon Rail"
     >
+      <div className="flex min-h-full flex-col items-center justify-between gap-4 py-3">
       <div className="flex flex-col items-center gap-2">
         <Link
           to="/"
@@ -148,17 +149,18 @@ export function Sidebar({
           <Lock className="h-4 w-4" />
         </Link>
       </div>
+      </div>
     </div>
   );
 
   const treeDrawerContent = (
-    <nav className="flex h-full flex-col gap-4 p-4" aria-label="Primary Sidebar">
+    <nav className="flex min-h-full flex-col gap-4 p-4" aria-label="Primary Sidebar">
       <div className="flex items-center justify-between px-1">
         <span className="text-sm font-bold tracking-tight text-slate-950 dark:text-white">
           Dashboard
         </span>
         <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold text-indigo-600 dark:text-indigo-300">
-          v1.2
+          v1.2.1
         </span>
       </div>
 
@@ -397,9 +399,9 @@ export function Sidebar({
 
   return (
     <>
-      <div className="hidden lg:flex">
+      <div className="hidden h-full shrink-0 lg:flex">
         {iconRail}
-        <aside className="cloud-sidebar-glow w-60 shrink-0 border-r border-slate-200 dark:border-white/[0.06]">
+        <aside className="cloud-sidebar-glow pane-scroll h-full w-60 shrink-0 overflow-x-hidden overflow-y-auto overscroll-contain border-r border-slate-200 dark:border-white/[0.06]">
           {treeDrawerContent}
         </aside>
       </div>

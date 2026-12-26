@@ -94,7 +94,7 @@ export default function TextToAsciiTool() {
             maxLength={32}
             onChange={(e) => setText(e.target.value)}
             placeholder="Type banner text (A-Z, 0-9)..."
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm font-semibold text-slate-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm font-semibold text-slate-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
           />
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <Sparkles className="h-3.5 w-3.5 text-indigo-500" aria-hidden="true" />

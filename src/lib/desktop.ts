@@ -1046,8 +1046,8 @@ export async function desktopDecryptCustomerFileToDisk(fullPath: string): Promis
 export async function desktopCheckAppUpdate(): Promise<AppUpdateInfo> {
   if (!isDesktopApp()) {
     return {
-      currentVersion: '1.2.0',
-      latestVersion: '1.2.0',
+      currentVersion: '1.2.1',
+      latestVersion: '1.2.1',
       updateAvailable: false,
       releaseNotes: '',
       assetName: null,

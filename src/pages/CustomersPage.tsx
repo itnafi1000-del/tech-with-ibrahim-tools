@@ -650,7 +650,7 @@ export function CustomersPage() {
                   <select
                     value={mergeTargetId}
                     onChange={(e) => setMergeTargetId(e.target.value)}
-                    className="rounded-lg border border-neutral-300 bg-white px-2 py-1 dark:border-neutral-700 dark:bg-black dark:text-white"
+                    className="rounded-lg border border-neutral-300 bg-white px-2 py-1 text-neutral-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
                   >
                     <option value="">Select target customer...</option>
                     {customers
@@ -711,7 +711,7 @@ export function CustomersPage() {
                               <input
                                 value={renameValue}
                                 onChange={(e) => setRenameValue(e.target.value)}
-                                className="flex-1 rounded-lg border border-neutral-400 bg-white px-2 py-1 text-xs dark:border-neutral-600 dark:bg-black dark:text-white"
+                                className="flex-1 rounded-lg border border-neutral-400 bg-white px-2 py-1 text-xs text-neutral-950 dark:border-white/20 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
                                 autoFocus
                               />
                               <button

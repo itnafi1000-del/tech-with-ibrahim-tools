@@ -85,7 +85,7 @@ export function AppLayout({
   };
 
   return (
-    <div className="cloud-canvas-glow flex min-h-screen text-slate-900 dark:text-slate-100">
+    <div className="cloud-canvas-glow flex h-screen w-full overflow-hidden text-slate-900 dark:text-slate-100">
       <Sidebar
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
@@ -95,7 +95,8 @@ export function AppLayout({
         onOpenUpdate={openUpdateModal}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* Section 3: Independent Scrollable Main Workspace Pane */}
+      <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
         <Header
           onOpenSearch={() => setSearchOpen(true)}
           onOpenAssistant={() => setAssistantOpen(true)}
@@ -108,11 +109,13 @@ export function AppLayout({
         <CustomerBar />
         <QuickDock />
 
-        <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          <div className="mx-auto max-w-6xl">{children ?? <Outlet />}</div>
-        </main>
+        <div className="pane-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
+          <main className="min-w-0 px-4 py-6 sm:px-6 lg:px-8">
+            <div className="mx-auto max-w-6xl">{children ?? <Outlet />}</div>
+          </main>
 
-        <Footer />
+          <Footer />
+        </div>
       </div>
 
       {archiveToast ? (

@@ -870,7 +870,7 @@ export function WhatsAppPage() {
                             value={replyDraft}
                             onChange={(e) => setReplyDraft(e.target.value)}
                             placeholder="Edit or type reply..."
-                            className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-white/15 dark:bg-black/40 dark:text-white"
+                            className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
                           />
                           <button
                             type="button"
@@ -929,20 +929,20 @@ export function WhatsAppPage() {
                 value={apiPhone}
                 onChange={(e) => setApiPhone(e.target.value)}
                 placeholder="Recipient Phone (e.g. 01712345678)"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
               />
               <textarea
                 rows={3}
                 value={apiText}
                 onChange={(e) => setApiText(e.target.value)}
                 placeholder="Message text to send..."
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
               />
               <input
                 value={apiTemplate}
                 onChange={(e) => setApiTemplate(e.target.value)}
                 placeholder="Optional approved Meta template name (e.g. hello_world)"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
               />
             </div>
 
@@ -1045,7 +1045,7 @@ export function WhatsAppPage() {
                 <input
                   value={shopContext.shopName}
                   onChange={(e) => setShopContext({ ...shopContext, shopName: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
                 />
               </label>
               <label className="block text-xs">
@@ -1053,7 +1053,7 @@ export function WhatsAppPage() {
                 <input
                   value={shopContext.ownerName}
                   onChange={(e) => setShopContext({ ...shopContext, ownerName: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
                 />
               </label>
               <label className="block text-xs sm:col-span-2">
@@ -1061,7 +1061,7 @@ export function WhatsAppPage() {
                 <input
                   value={shopContext.address}
                   onChange={(e) => setShopContext({ ...shopContext, address: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
                 />
               </label>
               <label className="block text-xs">
@@ -1069,7 +1069,7 @@ export function WhatsAppPage() {
                 <input
                   value={shopContext.phone}
                   onChange={(e) => setShopContext({ ...shopContext, phone: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
                 />
               </label>
               <label className="block text-xs">
@@ -1077,7 +1077,7 @@ export function WhatsAppPage() {
                 <input
                   value={shopContext.openingHours}
                   onChange={(e) => setShopContext({ ...shopContext, openingHours: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
                 />
               </label>
             </div>
@@ -1130,7 +1130,7 @@ export function WhatsAppPage() {
                       next[i] = { ...svc, name: e.target.value };
                       setShopContext({ ...shopContext, services: next });
                     }}
-                    className="col-span-4 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-white/10 dark:bg-white/[0.04]"
+                    className="col-span-4 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
                   />
                   <input
                     value={svc.price}
@@ -1139,7 +1139,7 @@ export function WhatsAppPage() {
                       next[i] = { ...svc, price: e.target.value };
                       setShopContext({ ...shopContext, services: next });
                     }}
-                    className="col-span-3 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-white/10 dark:bg-white/[0.04]"
+                    className="col-span-3 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
                   />
                   <input
                     value={svc.keywords.join(', ')}
@@ -1151,7 +1151,7 @@ export function WhatsAppPage() {
                       };
                       setShopContext({ ...shopContext, services: next });
                     }}
-                    className="col-span-3 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-white/10 dark:bg-white/[0.04]"
+                    className="col-span-3 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
                   />
                   <button
                     type="button"
@@ -1180,7 +1180,7 @@ export function WhatsAppPage() {
                       replyMode: e.target.value as ShopContextData['replyMode'],
                     })
                   }
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 dark:border-white/15 dark:bg-white/[0.05]"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
                 >
                   <option value="off">OFF (Suggestions only)</option>
                   <option value="draft">Draft Only (3 smart suggestions)</option>
@@ -1197,7 +1197,7 @@ export function WhatsAppPage() {
                       aiProvider: e.target.value as ShopContextData['aiProvider'],
                     })
                   }
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 dark:border-white/15 dark:bg-white/[0.05]"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
                 >
                   <option value="local">Built-in Local Engine (Zero Key)</option>
                   <option value="gemini">Google Gemini (Vault Key)</option>
@@ -1226,21 +1226,21 @@ export function WhatsAppPage() {
               rows={3}
               value={simMsg}
               onChange={(e) => setSimMsg(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04]"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
             />
             <div className="grid grid-cols-2 gap-2">
               <input
                 value={simFile}
                 onChange={(e) => setSimFile(e.target.value)}
                 placeholder="Attachment filename"
-                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-white/15 dark:bg-white/[0.04]"
+                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
               />
               <input
                 type="number"
                 value={simPages}
                 onChange={(e) => setSimPages(Number(e.target.value))}
                 placeholder="PDF pages"
-                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-white/15 dark:bg-white/[0.04]"
+                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
               />
             </div>
             <button
