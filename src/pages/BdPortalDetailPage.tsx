@@ -17,6 +17,7 @@ import { getAllBdPortals, getAnyBdPortalBySlug } from '../data/bdPortals';
 import { TOOLS } from '../data/tools';
 import {
   desktopGetCustomerDetail,
+  desktopOpenExternalUrl,
   desktopOpenPath,
   desktopPreparePortalStagingPack,
   isDesktopApp,
@@ -209,6 +210,12 @@ export function BdPortalDetailPage() {
             href={portal.officialUrl}
             target="_blank"
             rel="noreferrer"
+            onClick={(e) => {
+              if (isDesktopApp()) {
+                e.preventDefault();
+                void desktopOpenExternalUrl(portal.officialUrl);
+              }
+            }}
             className="cloud-pill-active inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold"
           >
             <span>Open Official Website</span>

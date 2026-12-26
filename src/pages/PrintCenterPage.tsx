@@ -33,6 +33,7 @@ import {
   desktopListPrintTokens,
   desktopLookupPrintToken,
   desktopNotify,
+  desktopOpenExternalUrl,
   desktopOpenPath,
   desktopOpenPrinterSettings,
   desktopPickScanFolder,
@@ -290,20 +291,24 @@ export function PrintCenterPage() {
     setBusy(true);
     try {
       const b64 = await fileToBase64(file);
+      const printed = await desktopDirectPrintBase64(
+        file.name,
+        b64,
+        selectedPrinter || undefined,
+        quickCopies,
+      );
       const tok = await desktopCreatePrintToken({
         customerId: activeCustomer?.id ?? 'walk_in_general',
         customerName: activeCustomer?.name ?? 'Walk-In Customer',
         customerPhone: activeCustomer?.phone ?? '',
         fileName: file.name,
-        filePath: file.name,
+        filePath: printed.filePath,
         printerName: selectedPrinter,
         copies: quickCopies,
         summary: `Quick Direct Print (${quickCopies}x)`,
         source: 'direct',
-        status: 'printing',
+        status: 'printed',
       });
-      await desktopDirectPrintBase64(file.name, b64, selectedPrinter || undefined, quickCopies);
-      await desktopUpdatePrintTokenStatus(tok.id, 'printed', selectedPrinter || undefined);
       await refreshTokens();
       if (voiceEnabled) {
         announceTokenSpeech(tok.tokenNumber, tok.customerName);
@@ -1019,6 +1024,12 @@ export function PrintCenterPage() {
                           href={p.officialDriverUrl}
                           target="_blank"
                           rel="noreferrer"
+                          onClick={(e) => {
+                            if (isDesktopApp()) {
+                              e.preventDefault();
+                              void desktopOpenExternalUrl(p.officialDriverUrl);
+                            }
+                          }}
                           className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-amber-800 dark:text-amber-200"
                         >
                           <AlertTriangle className="h-3 w-3" />
@@ -1091,6 +1102,12 @@ export function PrintCenterPage() {
                         href={gp.officialDriverUrl}
                         target="_blank"
                         rel="noreferrer"
+                        onClick={(e) => {
+                          if (isDesktopApp()) {
+                            e.preventDefault();
+                            void desktopOpenExternalUrl(gp.officialDriverUrl);
+                          }
+                        }}
                         className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white"
                       >
                         <span>{gp.name} ({gp.brand})</span>
@@ -1120,6 +1137,12 @@ export function PrintCenterPage() {
                       href={g.officialUrl}
                       target="_blank"
                       rel="noreferrer"
+                      onClick={(e) => {
+                        if (isDesktopApp()) {
+                          e.preventDefault();
+                          void desktopOpenExternalUrl(g.officialUrl);
+                        }
+                      }}
                       className="cloud-pill-active inline-flex shrink-0 items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-bold"
                     >
                       <span>Official Drivers</span>

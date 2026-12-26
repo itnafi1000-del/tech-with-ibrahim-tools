@@ -1175,8 +1175,8 @@ export async function desktopDecryptCustomerFileToDisk(fullPath: string): Promis
 export async function desktopCheckAppUpdate(): Promise<AppUpdateInfo> {
   if (!isDesktopApp()) {
     return {
-      currentVersion: '1.3.3',
-      latestVersion: '1.3.3',
+      currentVersion: '1.3.4',
+      latestVersion: '1.3.4',
       updateAvailable: false,
       releaseNotes: '',
       assetName: null,
@@ -1334,21 +1334,41 @@ export async function desktopDirectPrintFile(
   });
 }
 
+export interface DirectPrintResult {
+  message: string;
+  filePath: string;
+}
+
 export async function desktopDirectPrintBase64(
   fileName: string,
   base64Data: string,
   printerName?: string,
   copies = 1,
-): Promise<string> {
+): Promise<DirectPrintResult> {
   if (!isDesktopApp()) {
     throw new Error('Direct Windows printing requires the Desktop App (.exe).');
   }
-  return tauriInvoke<string>('direct_print_base64', {
+  return tauriInvoke<DirectPrintResult>('direct_print_base64', {
     fileName,
     base64Data,
     printerName: printerName ?? null,
     copies,
   });
+}
+
+export async function desktopOpenExternalUrl(url: string): Promise<void> {
+  const clean = url.trim();
+  if (!/^https?:\/\//i.test(clean)) return;
+  if (isDesktopApp()) {
+    try {
+      const { openUrl } = await import('@tauri-apps/plugin-opener');
+      await openUrl(clean);
+      return;
+    } catch {
+      // Fallback below if opener plugin fails
+    }
+  }
+  window.open(clean, '_blank', 'noopener,noreferrer');
 }
 
 export async function desktopListScanners(): Promise<WindowsScannerInfo[]> {

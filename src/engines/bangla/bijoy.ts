@@ -603,25 +603,34 @@ export function bijoyToUnicode(input: string): string {
         break;
       }
 
-      // Optional Reph (©) and Post-Kar (either order supported)
+      // Optional Reph (©), Chandrabindu (u), and Post-Kar (any order supported)
+      // so Unicode always places kar before chandrabindu (e.g. Kuv -> কাঁ).
       let hasReph = false;
+      let hasChandrabindu = false;
       let postKar = '';
 
-      if (scan < len && input[scan] === '©') {
-        hasReph = true;
-        scan += 1;
-      }
-      if (scan < len && POST_KARS.has(input[scan])) {
-        postKar = input[scan];
-        scan += 1;
-      }
-      if (!hasReph && scan < len && input[scan] === '©') {
-        hasReph = true;
-        scan += 1;
+      while (scan < len) {
+        const tailCh = input[scan];
+        if (!hasReph && tailCh === '©') {
+          hasReph = true;
+          scan += 1;
+          continue;
+        }
+        if (!hasChandrabindu && tailCh === 'u') {
+          hasChandrabindu = true;
+          scan += 1;
+          continue;
+        }
+        if (!postKar && POST_KARS.has(tailCh)) {
+          postKar = tailCh;
+          scan += 1;
+          continue;
+        }
+        break;
       }
 
       const karUnicode = mergeBijoyKar(preKar, postKar);
-      out += (hasReph ? 'র্' : '') + clusterUnicode + karUnicode;
+      out += (hasReph ? 'র্' : '') + clusterUnicode + karUnicode + (hasChandrabindu ? 'ঁ' : '');
       i = scan;
       continue;
     }

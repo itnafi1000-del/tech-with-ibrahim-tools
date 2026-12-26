@@ -1465,7 +1465,8 @@ pub fn read_customer_file_base64(app: AppHandle, full_path: String) -> Result<St
 pub fn open_path_in_explorer(app: AppHandle, path: String) -> Result<(), String> {
     let root = resolve_workspace_root(&app)?;
     let target = Path::new(&path);
-    let safe = ensure_safe_child_path(&root, target)?;
+    let safe = ensure_safe_child_path(&root, target)
+        .or_else(|_| crate::printer_scanner::verify_scan_watch_path(&root, target))?;
     #[cfg(target_os = "windows")]
     {
         if safe.is_file() {

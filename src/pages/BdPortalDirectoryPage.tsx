@@ -27,6 +27,7 @@ import {
   searchAllBdPortals,
   type BdPortalCategory,
 } from '../data/bdPortals';
+import { desktopOpenExternalUrl, isDesktopApp } from '../lib/desktop';
 
 const FAVS_KEY = 'twi:bd-portal-favorites';
 
@@ -433,6 +434,12 @@ export function BdPortalDirectoryPage() {
                       href={portal.officialUrl}
                       target="_blank"
                       rel="noreferrer"
+                      onClick={(e) => {
+                        if (isDesktopApp()) {
+                          e.preventDefault();
+                          void desktopOpenExternalUrl(portal.officialUrl);
+                        }
+                      }}
                       className="inline-flex max-w-[260px] items-center gap-1 truncate font-mono text-[11px] text-indigo-600 hover:underline dark:text-indigo-300"
                     >
                       <span className="truncate">{portal.officialUrl}</span>
@@ -526,6 +533,12 @@ export function BdPortalDirectoryPage() {
                     href={portal.officialUrl}
                     target="_blank"
                     rel="noreferrer"
+                    onClick={(e) => {
+                      if (isDesktopApp()) {
+                        e.preventDefault();
+                        void desktopOpenExternalUrl(portal.officialUrl);
+                      }
+                    }}
                     className="mt-0.5 block truncate font-mono text-[10px] text-indigo-600 hover:underline dark:text-indigo-300"
                   >
                     {portal.officialUrl}
@@ -566,6 +579,12 @@ export function BdPortalDirectoryPage() {
                     href={portal.officialUrl}
                     target="_blank"
                     rel="noreferrer"
+                    onClick={(e) => {
+                      if (isDesktopApp()) {
+                        e.preventDefault();
+                        void desktopOpenExternalUrl(portal.officialUrl);
+                      }
+                    }}
                     title="Open official website"
                     className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white p-2 text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600 dark:border-white/15 dark:bg-white/[0.05] dark:text-slate-200 dark:hover:text-white"
                   >

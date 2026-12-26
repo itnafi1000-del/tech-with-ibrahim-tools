@@ -487,6 +487,13 @@ try {{
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectPrintResult {
+    pub message: String,
+    pub file_path: String,
+}
+
 #[tauri::command]
 pub fn direct_print_base64(
     app: AppHandle,
@@ -494,9 +501,9 @@ pub fn direct_print_base64(
     base64_data: String,
     printer_name: Option<String>,
     copies: Option<u32>,
-) -> Result<String, String> {
+) -> Result<DirectPrintResult, String> {
     let root = resolve_workspace_root(&app)?;
-    let spool_dir = root.join(SCANS_DIR_NAME).join("_print_spool");
+    let spool_dir = strip_extended_prefix(&root.join(SCANS_DIR_NAME).join("_print_spool"));
     fs::create_dir_all(&spool_dir).map_err(|e| format!("Failed to create spool folder: {e}"))?;
     let clean_b64 = base64_data
         .split(',')
@@ -510,7 +517,12 @@ pub fn direct_print_base64(
     let stamped = format!("{}_{}", Utc::now().format("%Y%m%d_%H%M%S"), safe_name);
     let dest = spool_dir.join(stamped);
     fs::write(&dest, bytes).map_err(|e| format!("Failed to stage print file: {e}"))?;
-    direct_print_file(dest.to_string_lossy().to_string(), printer_name, copies)
+    let dest_str = dest.to_string_lossy().to_string();
+    let message = direct_print_file(dest_str.clone(), printer_name, copies)?;
+    Ok(DirectPrintResult {
+        message,
+        file_path: dest_str,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -782,26 +794,23 @@ pub fn list_scanned_files(app: AppHandle, limit: Option<usize>) -> Result<Vec<Sc
     Ok(items)
 }
 
-#[tauri::command]
-pub fn read_scan_file_base64(app: AppHandle, scan_path: String) -> Result<String, String> {
-    let root = resolve_workspace_root(&app)?;
-    let cfg = load_scan_config(&root);
-    let cand = PathBuf::from(&scan_path);
-    let mut allowed = false;
-    let mut safe_path = cand.clone();
+pub(crate) fn verify_scan_watch_path(root: &Path, candidate: &Path) -> Result<PathBuf, String> {
+    let cfg = load_scan_config(root);
     for folder in &cfg.watch_folders {
         let base = PathBuf::from(folder);
         if base.exists() {
-            if let Ok(resolved) = ensure_safe_child_path(&base, &cand) {
-                allowed = true;
-                safe_path = resolved;
-                break;
+            if let Ok(resolved) = ensure_safe_child_path(&base, candidate) {
+                return Ok(resolved);
             }
         }
     }
-    if !allowed {
-        return Err("Requested file is outside configured scan folders.".to_string());
-    }
+    Err("Requested file is outside configured scan folders.".to_string())
+}
+
+#[tauri::command]
+pub fn read_scan_file_base64(app: AppHandle, scan_path: String) -> Result<String, String> {
+    let root = resolve_workspace_root(&app)?;
+    let safe_path = verify_scan_watch_path(&root, Path::new(&scan_path))?;
     let bytes = fs::read(&safe_path).map_err(|e| format!("Failed to read scan file: {e}"))?;
     Ok(BASE64.encode(bytes))
 }
@@ -813,19 +822,7 @@ pub fn assign_scan_to_customer(
     customer_id: String,
 ) -> Result<CustomerRecord, String> {
     let root = resolve_workspace_root(&app)?;
-    let cfg = load_scan_config(&root);
-    let cand = PathBuf::from(&scan_path);
-    let mut safe_path: Option<PathBuf> = None;
-    for folder in &cfg.watch_folders {
-        let base = PathBuf::from(folder);
-        if base.exists() {
-            if let Ok(resolved) = ensure_safe_child_path(&base, &cand) {
-                safe_path = Some(resolved);
-                break;
-            }
-        }
-    }
-    let verified = safe_path.ok_or_else(|| "Scan path is outside watched scan folders.".to_string())?;
+    let verified = verify_scan_watch_path(&root, Path::new(&scan_path))?;
     let bytes = fs::read(&verified).map_err(|e| format!("Failed to read scan file: {e}"))?;
     let file_name = verified
         .file_name()
@@ -1452,5 +1449,28 @@ mod tests {
         let summary = fs::read_to_string(&result.summary_path).unwrap();
         assert!(summary.contains("Teletalk AllJobs Govt Portal"));
         assert!(summary.contains("Sadia Islam"));
+    }
+
+    #[test]
+    fn test_verify_scan_watch_path_allows_watched_and_blocks_outside() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("Shop");
+        init_workspace_dirs(&root).unwrap();
+        let custom_scan_dir = dir.path().join("ExternalScans");
+        fs::create_dir_all(&custom_scan_dir).unwrap();
+        let scan_file = custom_scan_dir.join("nid_scan.png");
+        fs::write(&scan_file, b"png").unwrap();
+
+        let outside_file = dir.path().join("secret.png");
+        fs::write(&outside_file, b"nope").unwrap();
+
+        let cfg = ScanConfig {
+            watch_folders: vec![custom_scan_dir.to_string_lossy().to_string()],
+            updated_at: Utc::now().to_rfc3339(),
+        };
+        write_json_atomic(&root.join(SCAN_CONFIG_FILE), &cfg).unwrap();
+
+        assert!(verify_scan_watch_path(&root, &scan_file).is_ok());
+        assert!(verify_scan_watch_path(&root, &outside_file).is_err());
     }
 }

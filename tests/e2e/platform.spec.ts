@@ -365,4 +365,27 @@ test.describe('Tech With Ibrahim Tools — End-to-End Platform Verification', ()
     expect(aiJson.ok).toBe(true);
     expect(aiJson.recommendations.length).toBeGreaterThan(0);
   });
+
+  test('BD Websites Portal, Print & Scan Center, and Bijoy/Avro Word-to-PDF load with zero errors', async ({
+    page,
+  }) => {
+    const { pageErrors, consoleErrors } = attachErrorGuards(page);
+
+    await page.goto('/bd-portal');
+    await expect(page.getByRole('heading', { name: /BD Services Portal Directory/i })).toBeVisible();
+    await page.getByRole('button', { name: 'All Links List' }).click();
+    await expect(page.locator('table')).toBeVisible();
+
+    await page.goto('/bd-portal/epassport-bangladesh');
+    await expect(page.getByRole('heading', { name: /Bangladesh e-Passport Online Application/i })).toBeVisible();
+
+    await page.goto('/print-center');
+    await expect(page.getByRole('heading', { name: /Print Queue, Tokens & Scanner Hub/i })).toBeVisible();
+
+    await page.goto('/tools/word-to-pdf');
+    await expect(page.getByText(/Bijoy \(SutonnyMJ\), Avro\/Unicode & English/i)).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
 });

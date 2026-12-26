@@ -116,22 +116,22 @@ export function ToolPage() {
               </p>
             </div>
           </div>
-        ) : null}
-
-        <ToolErrorBoundary key={tool.id} toolTitle={tool.title}>
-          <Suspense
-            fallback={
-              <div className="flex min-h-[260px] items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex flex-col items-center gap-3 text-sm text-slate-500 dark:text-slate-400">
-                  <div className="h-8 w-8 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
-                  <span>Loading {tool.title}...</span>
+        ) : (
+          <ToolErrorBoundary key={tool.id} toolTitle={tool.title}>
+            <Suspense
+              fallback={
+                <div className="flex min-h-[260px] items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex flex-col items-center gap-3 text-sm text-slate-500 dark:text-slate-400">
+                    <div className="h-8 w-8 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
+                    <span>Loading {tool.title}...</span>
+                  </div>
                 </div>
-              </div>
-            }
-          >
-            <LazyTool />
-          </Suspense>
-        </ToolErrorBoundary>
+              }
+            >
+              <LazyTool />
+            </Suspense>
+          </ToolErrorBoundary>
+        )}
       </div>
   );
 }

@@ -242,7 +242,7 @@ function parseParagraphElement(
   else if (jcVal === 'right' || jcVal === 'end') align = 'right';
   else if (jcVal === 'both' || jcVal === 'distribute') align = 'justify';
 
-  const runs: DocxTextRun[] = [];
+  const rawRuns: DocxTextRun[] = [];
   const collectRuns = (container: Element) => {
     for (const child of Array.from(container.children)) {
       if (child.localName === 'hyperlink' || child.localName === 'sdtContent' || child.localName === 'sdt') {
@@ -271,18 +271,9 @@ function parseParagraphElement(
         colorRaw && /^[0-9A-Fa-f]{6}$/.test(colorRaw) ? `#${colorRaw}` : '#0f172a';
 
       const script = classifyRun(rawText, runFont);
-      const displayUnicodeText = script === 'bijoy' ? bijoyToUnicode(rawText) : rawText;
-
-      if (rawText.trim().length > 0) {
-        fontSet.add(runFont);
-        if (script === 'bijoy') stats.bijoyRuns += 1;
-        else if (script === 'unicode_bangla') stats.unicodeBanglaRuns += 1;
-        else stats.englishRuns += 1;
-      }
-
-      runs.push({
+      rawRuns.push({
         rawText,
-        displayUnicodeText,
+        displayUnicodeText: rawText,
         fontFamily: runFont,
         script,
         bold,
@@ -295,7 +286,40 @@ function parseParagraphElement(
   };
 
   collectRuns(pEl);
-  if (runs.length === 0) return null;
+  if (rawRuns.length === 0) return null;
+
+  // Merge adjacent runs with identical formatting & font (handles MS Word split runs
+  // such as <w:r><w:t>w</w:t></w:r><w:proofErr/><w:r><w:t>K</w:t></w:r> -> "wK")
+  // BEFORE decoding Bijoy ANSI so pre-kars and conjuncts never split across run boundaries.
+  const runs: DocxTextRun[] = [];
+  for (const r of rawRuns) {
+    const prev = runs[runs.length - 1];
+    const canMerge =
+      prev &&
+      prev.script === r.script &&
+      prev.fontFamily.toLowerCase() === r.fontFamily.toLowerCase() &&
+      prev.bold === r.bold &&
+      prev.italic === r.italic &&
+      prev.underline === r.underline &&
+      prev.fontSizePt === r.fontSizePt &&
+      prev.colorHex === r.colorHex;
+    if (canMerge) {
+      prev.rawText += r.rawText;
+    } else {
+      runs.push({ ...r });
+    }
+  }
+
+  // Decode merged Bijoy runs and record stats once per final run
+  for (const r of runs) {
+    r.displayUnicodeText = r.script === 'bijoy' ? bijoyToUnicode(r.rawText) : r.rawText;
+    if (r.rawText.trim().length > 0) {
+      fontSet.add(r.fontFamily);
+      if (r.script === 'bijoy') stats.bijoyRuns += 1;
+      else if (r.script === 'unicode_bangla') stats.unicodeBanglaRuns += 1;
+      else stats.englishRuns += 1;
+    }
+  }
 
   stats.totalParagraphs += 1;
   return { kind, align, runs };
@@ -398,6 +422,17 @@ function convertXmlPartInPlace(
     const pMeta = resolveStyleMeta(pStyleId, styleMap);
 
     const runNodes = Array.from(pEl.getElementsByTagName('*')).filter((n) => n.localName === 'r');
+
+    interface RawXmlRunInfo {
+      el: Element;
+      tNodes: Element[];
+      fullText: string;
+      font: string;
+      styleKey: string;
+      script: DocxRunScript;
+    }
+
+    const xmlRuns: RawXmlRunInfo[] = [];
     for (const rEl of runNodes) {
       const rPr = firstChildByLocalName(rEl, 'rPr');
       const rStyleId = attrW(firstChildByLocalName(rPr, 'rStyle'), 'val') ?? undefined;
@@ -414,26 +449,67 @@ function convertXmlPartInPlace(
       const fullText = tNodes.map((t) => t.textContent ?? '').join('');
       if (!fullText) continue;
 
-      const script = classifyRun(fullText, runFont);
-      if (mode === 'bijoy-to-unicode' && script === 'bijoy') {
-        tNodes.forEach((t, idx) => {
-          const orig = t.textContent ?? '';
-          if (orig) {
-            t.textContent = bijoyToUnicode(orig);
-            if (idx === 0) t.setAttribute('xml:space', 'preserve');
+      const bold = parseBoolToggle(firstChildByLocalName(rPr, 'b')) ?? rStyleMeta?.bold ?? pMeta.bold ?? false;
+      const italic = parseBoolToggle(firstChildByLocalName(rPr, 'i')) ?? rStyleMeta?.italic ?? pMeta.italic ?? false;
+      const sizePt = parseSizePt(rPr) || rStyleMeta?.fontSizePt || pMeta.fontSizePt || 11;
+      const colorRaw = attrW(firstChildByLocalName(rPr, 'color'), 'val') ?? '';
+      const styleKey = `${runFont.toLowerCase()}|${bold}|${italic}|${sizePt}|${colorRaw}`;
+      xmlRuns.push({
+        el: rEl,
+        tNodes,
+        fullText,
+        font: runFont,
+        styleKey,
+        script: classifyRun(fullText, runFont),
+      });
+    }
+
+    // Group adjacent Bijoy runs sharing identical formatting (ignoring <w:proofErr/> siblings)
+    // so split pre-kars/conjuncts decode as one continuous string without breaking glyphs.
+    const groups: RawXmlRunInfo[][] = [];
+    for (const xr of xmlRuns) {
+      const lastGroup = groups[groups.length - 1];
+      const prev = lastGroup?.[lastGroup.length - 1];
+      const canJoin =
+        mode === 'bijoy-to-unicode' &&
+        prev &&
+        prev.script === 'bijoy' &&
+        xr.script === 'bijoy' &&
+        prev.styleKey === xr.styleKey &&
+        prev.el.parentElement === xr.el.parentElement;
+      if (canJoin) {
+        lastGroup.push(xr);
+      } else {
+        groups.push([xr]);
+      }
+    }
+
+    for (const group of groups) {
+      const first = group[0];
+      if (mode === 'bijoy-to-unicode' && first.script === 'bijoy') {
+        const mergedText = group.map((g) => g.fullText).join('');
+        first.tNodes[0].textContent = bijoyToUnicode(mergedText);
+        first.tNodes[0].setAttribute('xml:space', 'preserve');
+        for (let ti = 1; ti < first.tNodes.length; ti++) {
+          first.tNodes[ti].textContent = '';
+        }
+        setRunFont(doc, first.el, 'Nirmala UI');
+        for (let gi = 1; gi < group.length; gi++) {
+          for (const t of group[gi].tNodes) {
+            t.textContent = '';
           }
-        });
-        setRunFont(doc, rEl, 'Nirmala UI');
-        convertedRuns += 1;
-      } else if (mode === 'unicode-to-bijoy' && script === 'unicode_bangla') {
-        tNodes.forEach((t, idx) => {
+          setRunFont(doc, group[gi].el, 'Nirmala UI');
+        }
+        convertedRuns += group.length;
+      } else if (mode === 'unicode-to-bijoy' && first.script === 'unicode_bangla') {
+        first.tNodes.forEach((t, idx) => {
           const orig = t.textContent ?? '';
           if (orig) {
             t.textContent = convertMixedUnicodeToBijoy(orig, true);
             if (idx === 0) t.setAttribute('xml:space', 'preserve');
           }
         });
-        setRunFont(doc, rEl, 'SutonnyMJ');
+        setRunFont(doc, first.el, 'SutonnyMJ');
         convertedRuns += 1;
       }
     }

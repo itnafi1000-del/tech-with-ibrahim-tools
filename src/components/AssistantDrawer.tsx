@@ -176,6 +176,7 @@ export function AssistantDrawer({
     }
 
     // Cloud / Local Ollama LLM proxy via Rust Encrypted Vault when chosen on Desktop
+    let cloudErrorNote = '';
     if (provider !== 'local' && isDesktopApp()) {
       try {
         const servicesSummary = (shopContext?.services ?? [])
@@ -214,8 +215,9 @@ export function AssistantDrawer({
         persistTurns([...withUser, assistantTurn]);
         setLoading(false);
         return;
-      } catch {
-        // Gracefully fall back to local engine
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        cloudErrorNote = `\n\n(Cloud AI note: ${detail.slice(0, 180)} — fell back to Offline Shop Copilot.)`;
       }
     }
 
@@ -272,8 +274,8 @@ export function AssistantDrawer({
       {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        text: copilot.reply,
-        source: 'Offline Shop Copilot',
+        text: `${copilot.reply}${cloudErrorNote}`,
+        source: cloudErrorNote ? 'Offline Copilot (Cloud Fallback)' : 'Offline Shop Copilot',
         recommendations: copilot.recommendations,
         matchedCustomers: copilot.matchedCustomers,
         actionLinks: copilot.actionLinks,

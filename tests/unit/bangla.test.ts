@@ -166,5 +166,45 @@ describe('Bangla Engines (Avro Phonetic, Reverse & Unicode ↔ Bijoy)', () => {
         expect(p2.runs[2].rawText).toBe('Date: 2026');
       }
     });
+
+    it('merges split MS Word Bijoy runs (with proofErr siblings) and fixes chandrabindu+kar order', async () => {
+      // Chandrabindu before post-kar in Bijoy ANSI must place Unicode kar before chandrabindu
+      expect(bijoyToUnicode('Kuv')).toBe('কাঁ');
+
+      const zip = new JSZip();
+      zip.file(
+        'word/document.xml',
+        `<?xml version="1.0" encoding="UTF-8"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body>
+            <w:p>
+              <w:r><w:rPr><w:rFonts w:ascii="SutonnyMJ"/></w:rPr><w:t>w</w:t></w:r>
+              <w:proofErr w:type="spellStart"/>
+              <w:r><w:rPr><w:rFonts w:ascii="SutonnyMJ"/></w:rPr><w:t>Kš</w:t></w:r>
+              <w:r><w:rPr><w:rFonts w:ascii="SutonnyMJ"/></w:rPr><w:t>‘</w:t></w:r>
+              <w:proofErr w:type="spellEnd"/>
+            </w:p>
+          </w:body>
+        </w:document>`,
+      );
+      const buf = await zip.generateAsync({ type: 'arraybuffer' });
+
+      const parsed = await parseDocxWithFontAwareness(buf);
+      const para = parsed.blocks[0];
+      expect(para.kind).toBe('p');
+      if (para.kind === 'p') {
+        expect(para.runs).toHaveLength(1);
+        expect(para.runs[0].displayUnicodeText).toBe('কিন্তু');
+      }
+
+      const converted = await convertDocxEncoding(buf, 'bijoy-to-unicode');
+      const reopened = await parseDocxWithFontAwareness(
+        converted.buffer.slice(converted.byteOffset, converted.byteOffset + converted.byteLength) as ArrayBuffer,
+      );
+      const p2 = reopened.blocks[0];
+      if (p2.kind === 'p') {
+        expect(p2.runs.map((r) => r.rawText).join('')).toBe('কিন্তু');
+      }
+    });
   });
 });
