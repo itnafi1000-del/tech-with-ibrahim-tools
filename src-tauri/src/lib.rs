@@ -46,6 +46,7 @@ pub fn run() {
             security::unlock_vault,
             security::lock_vault,
             security::remove_vault_pin,
+            security::reset_vault,
             security::encrypt_customer_file,
             security::decrypt_customer_file_base64,
             security::decrypt_customer_file_to_disk,

@@ -11,7 +11,8 @@ use chrono::Utc;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -264,29 +265,103 @@ fn open_vault_envelope(
     Ok((secrets, key))
 }
 
+fn read_valid_device_key(key_path: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
+    let raw = fs::read_to_string(key_path)
+        .map_err(|e| format!("Failed to read device key: {e}"))?;
+    let bytes = BASE64
+        .decode(raw.trim())
+        .map_err(|_| "Invalid device key format".to_string())?;
+    if bytes.len() == 32 {
+        return Ok(Zeroizing::new(bytes));
+    }
+    Err("Invalid device key length".to_string())
+}
+
+fn get_or_create_device_key_in(dir: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("Failed to create local data dir: {e}"))?;
+    let key_path = dir.join(DEVICE_KEY_FILE_NAME);
+    if key_path.exists() {
+        if let Ok(existing) = read_valid_device_key(&key_path) {
+            return Ok(existing);
+        }
+    }
+
+    let mut fresh = vec![0u8; 32];
+    rand::thread_rng().fill_bytes(&mut fresh);
+    let encoded = BASE64.encode(&fresh);
+
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&key_path)
+    {
+        Ok(mut f) => {
+            f.write_all(encoded.as_bytes())
+                .map_err(|e| format!("Failed to save device key: {e}"))?;
+            let _ = f.sync_all();
+            Ok(Zeroizing::new(fresh))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if let Ok(existing) = read_valid_device_key(&key_path) {
+                return Ok(existing);
+            }
+            // Existing key file was corrupted/truncated; replace atomically
+            let tmp = dir.join(format!(
+                "{DEVICE_KEY_FILE_NAME}.tmp.{}",
+                Utc::now().timestamp_nanos_opt().unwrap_or(0)
+            ));
+            fs::write(&tmp, encoded.as_bytes())
+                .map_err(|err| format!("Failed to write replacement device key: {err}"))?;
+            fs::rename(&tmp, &key_path)
+                .map_err(|err| format!("Failed to finalize device key: {err}"))?;
+            Ok(Zeroizing::new(fresh))
+        }
+        Err(e) => Err(format!("Failed to create device key: {e}")),
+    }
+}
+
 fn get_or_create_device_key(app: &AppHandle) -> Result<Zeroizing<Vec<u8>>, String> {
     let dir = strip_extended_prefix(
         &app.path()
             .app_local_data_dir()
             .map_err(|e| format!("Failed to locate local data dir: {e}"))?,
     );
-    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create local data dir: {e}"))?;
-    let key_path = dir.join(DEVICE_KEY_FILE_NAME);
-    if key_path.exists() {
-        let raw = fs::read_to_string(&key_path)
-            .map_err(|e| format!("Failed to read device key: {e}"))?;
-        let bytes = BASE64
-            .decode(raw.trim())
-            .map_err(|_| "Invalid device key format".to_string())?;
-        if bytes.len() == 32 {
-            return Ok(Zeroizing::new(bytes));
-        }
+    get_or_create_device_key_in(&dir)
+}
+
+fn backup_vault_file(vp: &Path) {
+    if vp.exists() {
+        let bak = vp.with_extension("enc.bak");
+        let _ = fs::copy(vp, bak);
     }
-    let mut fresh = vec![0u8; 32];
-    rand::thread_rng().fill_bytes(&mut fresh);
-    let encoded = BASE64.encode(&fresh);
-    fs::write(&key_path, encoded).map_err(|e| format!("Failed to save device key: {e}"))?;
-    Ok(Zeroizing::new(fresh))
+}
+
+fn recover_or_open_device_vault(
+    vp: &Path,
+    device_key: &[u8],
+) -> Result<(VaultSecrets, Zeroizing<[u8; 32]>, bool), String> {
+    if let Some(env) = read_envelope(vp) {
+        if env.pin_protected {
+            return Err("VAULT_LOCKED: Unlock your encrypted vault with your Master PIN first.".to_string());
+        }
+        match open_vault_envelope(device_key, "", &env) {
+            Ok((sec, key)) => Ok((sec, key, false)),
+            Err(_) => {
+                // Non-PIN vault could not be decrypted (e.g. mismatched key from earlier race).
+                // Back up the unreadable envelope and auto-heal with a fresh device-encrypted vault.
+                backup_vault_file(vp);
+                let def = VaultSecrets::default();
+                let (fresh_env, fresh_key) = seal_vault_envelope(device_key, None, &def)?;
+                write_envelope_atomic(vp, &fresh_env)?;
+                Ok((def, fresh_key, false))
+            }
+        }
+    } else {
+        let def = VaultSecrets::default();
+        let (env, key) = seal_vault_envelope(device_key, None, &def)?;
+        write_envelope_atomic(vp, &env)?;
+        Ok((def, key, false))
+    }
 }
 
 fn vault_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -398,44 +473,21 @@ fn ensure_unlocked_secrets(
     vault_state: &VaultState,
 ) -> Result<(VaultSecrets, Zeroizing<[u8; 32]>, bool), String> {
     let vp = vault_path(app)?;
-    let env_opt = read_envelope(&vp);
+    let mut guard = vault_state
+        .inner
+        .lock()
+        .map_err(|_| "Vault lock poisoned".to_string())?;
 
-    {
-        let guard = vault_state
-            .inner
-            .lock()
-            .map_err(|_| "Vault lock poisoned".to_string())?;
-        if let (Some(ref key), Some(ref sec)) = (&guard.derived_key, &guard.cached_secrets) {
-            let pin_protected = env_opt.as_ref().is_some_and(|e| e.pin_protected);
-            return Ok(((**sec).clone(), Zeroizing::new(**key), pin_protected));
-        }
+    if let (Some(ref key), Some(ref sec)) = (&guard.derived_key, &guard.cached_secrets) {
+        let pin_protected = read_envelope(&vp).is_some_and(|e| e.pin_protected);
+        return Ok(((**sec).clone(), Zeroizing::new(**key), pin_protected));
     }
 
     let device_key = get_or_create_device_key(app)?;
-    if let Some(env) = env_opt {
-        if env.pin_protected {
-            return Err("VAULT_LOCKED: Unlock your encrypted vault with your Master PIN first.".to_string());
-        }
-        let (sec, key) = open_vault_envelope(&device_key, "", &env)?;
-        let mut guard = vault_state
-            .inner
-            .lock()
-            .map_err(|_| "Vault lock poisoned".to_string())?;
-        guard.derived_key = Some(Zeroizing::new(*key));
-        guard.cached_secrets = Some(Zeroizing::new(sec.clone()));
-        Ok((sec, key, false))
-    } else {
-        let def = VaultSecrets::default();
-        let (env, key) = seal_vault_envelope(&device_key, None, &def)?;
-        write_envelope_atomic(&vp, &env)?;
-        let mut guard = vault_state
-            .inner
-            .lock()
-            .map_err(|_| "Vault lock poisoned".to_string())?;
-        guard.derived_key = Some(Zeroizing::new(*key));
-        guard.cached_secrets = Some(Zeroizing::new(def.clone()));
-        Ok((def, key, false))
-    }
+    let (sec, key, pin_protected) = recover_or_open_device_vault(&vp, &device_key)?;
+    guard.derived_key = Some(Zeroizing::new(*key));
+    guard.cached_secrets = Some(Zeroizing::new(sec.clone()));
+    Ok((sec, key, pin_protected))
 }
 
 pub fn get_bridge_secrets_payload(app: &AppHandle, vault_state: &VaultState) -> Option<Value> {
@@ -610,33 +662,42 @@ pub fn save_vault_secrets(
     secrets: VaultSecrets,
 ) -> Result<SecurityStatus, String> {
     let vp = vault_path(&app)?;
-    let (_, existing_key, pin_protected) = ensure_unlocked_secrets(&app, &vault_state)?;
-
-    let mut salt = [0u8; SALT_LEN];
-    rand::thread_rng().fill_bytes(&mut salt);
-    // Keep same derived key when updating while unlocked so PIN protection stays intact
     let env_prev = read_envelope(&vp);
-    let plaintext = Zeroizing::new(
-        serde_json::to_vec(&secrets).map_err(|e| format!("Failed to serialize vault: {e}"))?,
-    );
+    let was_pin_protected = env_prev.as_ref().is_some_and(|e| e.pin_protected);
 
-    let env = if let Some(prev) = env_prev {
-        // Re-encrypt using the existing Argon2id-derived key and salt with a fresh random 96-bit nonce
-        let (nonce, ciphertext) = encrypt_bytes_with_key(&existing_key, &plaintext)?;
-        VaultEnvelope {
-            version: 1,
-            kdf: "argon2id".to_string(),
-            cipher: "AES-256-GCM".to_string(),
-            pin_protected: prev.pin_protected,
-            salt_b64: prev.salt_b64,
-            nonce_b64: BASE64.encode(nonce),
-            ciphertext_b64: BASE64.encode(ciphertext),
-            updated_at: Utc::now().to_rfc3339(),
+    let (env, active_key) = match ensure_unlocked_secrets(&app, &vault_state) {
+        Ok((_, existing_key, _)) => {
+            let plaintext = Zeroizing::new(
+                serde_json::to_vec(&secrets).map_err(|e| format!("Failed to serialize vault: {e}"))?,
+            );
+            if let Some(prev) = env_prev {
+                // Re-encrypt using the existing Argon2id-derived key and salt with a fresh random 96-bit nonce
+                let (nonce, ciphertext) = encrypt_bytes_with_key(&existing_key, &plaintext)?;
+                let updated_env = VaultEnvelope {
+                    version: 1,
+                    kdf: "argon2id".to_string(),
+                    cipher: "AES-256-GCM".to_string(),
+                    pin_protected: prev.pin_protected,
+                    salt_b64: prev.salt_b64,
+                    nonce_b64: BASE64.encode(nonce),
+                    ciphertext_b64: BASE64.encode(ciphertext),
+                    updated_at: Utc::now().to_rfc3339(),
+                };
+                (updated_env, existing_key)
+            } else {
+                let device_key = get_or_create_device_key(&app)?;
+                seal_vault_envelope(&device_key, None, &secrets)?
+            }
         }
-    } else {
-        let device_key = get_or_create_device_key(&app)?;
-        let (fresh_env, _) = seal_vault_envelope(&device_key, None, &secrets)?;
-        fresh_env
+        Err(err) => {
+            if was_pin_protected {
+                return Err(err);
+            }
+            // Non-PIN vault failed to open; back it up and seal fresh with the user's new secrets
+            backup_vault_file(&vp);
+            let device_key = get_or_create_device_key(&app)?;
+            seal_vault_envelope(&device_key, None, &secrets)?
+        }
     };
 
     write_envelope_atomic(&vp, &env)?;
@@ -647,12 +708,11 @@ pub fn save_vault_secrets(
             .inner
             .lock()
             .map_err(|_| "Vault lock poisoned".to_string())?;
-        guard.derived_key = Some(existing_key);
+        guard.derived_key = Some(active_key);
         guard.cached_secrets = Some(Zeroizing::new(secrets));
     }
 
     sync_vault_to_running_bridge(&bridge_state, bridge_json);
-    let _ = pin_protected;
     get_security_status(app, vault_state)
 }
 
@@ -675,8 +735,13 @@ pub fn set_vault_pin(
             let (s, _) = open_vault_envelope(&device_key, cur.trim(), &env)?;
             s
         } else {
-            let (s, _) = open_vault_envelope(&device_key, "", &env)?;
-            s
+            match open_vault_envelope(&device_key, "", &env) {
+                Ok((s, _)) => s,
+                Err(_) => {
+                    backup_vault_file(&vp);
+                    VaultSecrets::default()
+                }
+            }
         }
     } else {
         VaultSecrets::default()
@@ -694,6 +759,33 @@ pub fn set_vault_pin(
         guard.failed_attempts = 0;
         guard.lockout_until = None;
     }
+    get_security_status(app, vault_state)
+}
+
+#[tauri::command]
+pub fn reset_vault(
+    app: AppHandle,
+    vault_state: State<VaultState>,
+    bridge_state: State<BridgeProcessState>,
+) -> Result<SecurityStatus, String> {
+    let vp = vault_path(&app)?;
+    backup_vault_file(&vp);
+    let device_key = get_or_create_device_key(&app)?;
+    let fresh = VaultSecrets::default();
+    let (fresh_env, fresh_key) = seal_vault_envelope(&device_key, None, &fresh)?;
+    write_envelope_atomic(&vp, &fresh_env)?;
+    let bridge_json = secrets_to_bridge_json(&fresh);
+    {
+        let mut guard = vault_state
+            .inner
+            .lock()
+            .map_err(|_| "Vault lock poisoned".to_string())?;
+        guard.derived_key = Some(fresh_key);
+        guard.cached_secrets = Some(Zeroizing::new(fresh));
+        guard.failed_attempts = 0;
+        guard.lockout_until = None;
+    }
+    sync_vault_to_running_bridge(&bridge_state, bridge_json);
     get_security_status(app, vault_state)
 }
 
@@ -1098,5 +1190,37 @@ mod tests {
         let last = bad.len() - 1;
         bad[last] ^= 0xFF;
         assert!(decrypt_file_bytes_payload(&key, &bad).is_err());
+    }
+
+    #[test]
+    fn test_device_key_creation_is_atomic_and_stable() {
+        let dir = tempfile::tempdir().unwrap();
+        let k1 = get_or_create_device_key_in(dir.path()).unwrap();
+        let k2 = get_or_create_device_key_in(dir.path()).unwrap();
+        assert_eq!(k1.len(), 32);
+        assert_eq!(*k1, *k2);
+    }
+
+    #[test]
+    fn test_non_pin_corrupted_vault_auto_heals() {
+        let dir = tempfile::tempdir().unwrap();
+        let vp = dir.path().join(VAULT_FILE_NAME);
+        let old_key = [11u8; 32];
+        let new_key = [22u8; 32];
+
+        // Write a non-PIN vault encrypted with old_key (simulating the race condition)
+        let (stale_env, _) = seal_vault_envelope(&old_key, None, &VaultSecrets::default()).unwrap();
+        write_envelope_atomic(&vp, &stale_env).unwrap();
+
+        // Attempting to open with new_key must auto-heal, back up, and succeed
+        let (healed, derived, pin_protected) = recover_or_open_device_vault(&vp, &new_key).unwrap();
+        assert!(!pin_protected);
+        assert!(vp.with_extension("enc.bak").exists());
+        assert!(healed.gemini_api_key.is_empty());
+
+        // Subsequent open with new_key decrypts cleanly
+        let env_after = read_envelope(&vp).unwrap();
+        let (_reopened, rekey) = open_vault_envelope(&new_key, "", &env_after).unwrap();
+        assert_eq!(*derived, *rekey);
     }
 }

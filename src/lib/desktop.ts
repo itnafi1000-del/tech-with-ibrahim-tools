@@ -1151,6 +1151,13 @@ export async function desktopRemoveVaultPin(currentPin: string): Promise<Securit
   return tauriInvoke<SecurityStatus>('remove_vault_pin', { currentPin });
 }
 
+export async function desktopResetVault(): Promise<SecurityStatus> {
+  if (!isDesktopApp()) {
+    throw new Error('Encrypted Vault requires the Windows Desktop App.');
+  }
+  return tauriInvoke<SecurityStatus>('reset_vault');
+}
+
 export async function desktopEncryptCustomerFile(fullPath: string): Promise<string> {
   return tauriInvoke<string>('encrypt_customer_file', { fullPath });
 }
@@ -1168,8 +1175,8 @@ export async function desktopDecryptCustomerFileToDisk(fullPath: string): Promis
 export async function desktopCheckAppUpdate(): Promise<AppUpdateInfo> {
   if (!isDesktopApp()) {
     return {
-      currentVersion: '1.3.0',
-      latestVersion: '1.3.0',
+      currentVersion: '1.3.1',
+      latestVersion: '1.3.1',
       updateAvailable: false,
       releaseNotes: '',
       assetName: null,

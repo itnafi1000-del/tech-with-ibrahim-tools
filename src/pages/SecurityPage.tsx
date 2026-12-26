@@ -17,6 +17,7 @@ import {
   desktopGetVaultSecretsMasked,
   desktopLockVault,
   desktopRemoveVaultPin,
+  desktopResetVault,
   desktopSaveVaultSecrets,
   desktopSetVaultPin,
   desktopUnlockVault,
@@ -46,12 +47,10 @@ export function SecurityPage() {
       const s = await desktopGetSecurityStatus();
       setStatus(s);
       if (s.unlocked) {
-        const [m, raw] = await Promise.all([
-          desktopGetVaultSecretsMasked(),
-          desktopGetVaultSecretsForEdit(),
-        ]);
-        setMasked(m);
+        const raw = await desktopGetVaultSecretsForEdit();
+        const m = await desktopGetVaultSecretsMasked();
         setSecrets(raw);
+        setMasked(m);
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -150,6 +149,31 @@ export function SecurityPage() {
     }
   };
 
+  const handleResetVault = async () => {
+    if (
+      !window.confirm(
+        'Reset the encrypted vault? A backup of the old file (shop-vault.enc.bak) will be kept and a fresh unlocked vault will be created so you can save new API keys.',
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      const next = await desktopResetVault();
+      setStatus(next);
+      setSecrets({ ...EMPTY_VAULT_SECRETS });
+      setPinInput('');
+      setCurrentPin('');
+      await loadAll();
+      flash('Vault reset cleanly. You can now paste and save your API keys.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const inputClass =
     'mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 placeholder:text-slate-400 outline-none focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]';
 
@@ -204,9 +228,21 @@ export function SecurityPage() {
       ) : null}
 
       {err ? (
-        <div className="flex items-center gap-2 rounded-xl border border-red-400/40 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-900 dark:bg-red-500/15 dark:text-red-200">
-          <ShieldAlert className="h-4 w-4 shrink-0" />
-          {err}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-400/40 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-900 dark:bg-red-500/15 dark:text-red-200">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="h-4 w-4 shrink-0" />
+            <span>{err}</span>
+          </div>
+          {isDesktopApp() && /decrypt|corrupt|pin|vault/i.test(err) ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleResetVault()}
+              className="rounded-lg border border-red-400/60 bg-white px-3 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:bg-red-500/20 dark:text-red-100 dark:hover:bg-red-500/30"
+            >
+              Reset Vault
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -279,6 +315,14 @@ export function SecurityPage() {
               Unlock
             </button>
           </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleResetVault()}
+            className="mt-4 text-[11px] font-semibold text-slate-500 underline hover:text-red-500 dark:text-slate-400 dark:hover:text-red-300"
+          >
+            Forgot PIN or unreadable vault? Reset Vault (keeps backup)
+          </button>
         </div>
       ) : (
         <div className="grid gap-5 lg:grid-cols-12">

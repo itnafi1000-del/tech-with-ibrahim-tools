@@ -95,15 +95,17 @@ export function ShopOnboardingModal({
       });
 
     if (isDesktopApp()) {
-      Promise.all([desktopGetVaultSecretsMasked(), desktopGetVaultSecretsForEdit()])
-        .then(([m, raw]) => {
+      (async () => {
+        try {
+          const raw = await desktopGetVaultSecretsForEdit();
+          const m = await desktopGetVaultSecretsMasked();
           if (!alive) return;
-          setMasked(m);
           setSecrets(raw);
-        })
-        .catch(() => {
+          setMasked(m);
+        } catch {
           // Vault may be PIN-locked — user can unlock from Security page
-        });
+        }
+      })();
     }
     return () => {
       alive = false;
