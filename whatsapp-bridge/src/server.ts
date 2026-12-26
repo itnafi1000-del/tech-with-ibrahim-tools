@@ -3,8 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import makeWASocket, {
+  Browsers,
   DisconnectReason,
   downloadMediaMessage,
+  fetchLatestBaileysVersion,
+  makeCacheableSignalKeyStore,
   useMultiFileAuthState,
   type WAMessage,
   type WASocket,
@@ -252,6 +255,9 @@ let qrDataUrl: string | null = null;
 let connectedPhone: string | null = null;
 let connectedName: string | null = null;
 let lastError: string | null = null;
+let reconnectAttempts = 0;
+let userDisconnected = false;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let eventSeq = 0;
 
 const events: BridgeEvent[] = [];
@@ -491,8 +497,14 @@ async function handleIncomingMessage(msg: WAMessage): Promise<void> {
 }
 
 async function connectWhatsApp(): Promise<void> {
-  if (sock && (connectionState === 'connected' || connectionState === 'connecting')) {
+  if (sock && (connectionState === 'connected' || connectionState === 'connecting' || connectionState === 'qr')) {
     return;
+  }
+
+  userDisconnected = false;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
   }
 
   connectionState = 'connecting';
@@ -504,13 +516,38 @@ async function connectWhatsApp(): Promise<void> {
   ensureDir(authDir);
   const { state, saveCreds } = await useMultiFileAuthState(authDir);
 
-  sock = makeWASocket({
-    auth: state,
-    logger,
-    browser: ['Tech With Ibrahim Tools', 'Desktop', '1.0.0'],
-    printQRInTerminal: false,
-    markOnlineOnConnect: false,
-  });
+  let waVersion: [number, number, number] = [2, 3000, 1025190524];
+  try {
+    const latest = await fetchLatestBaileysVersion();
+    if (latest?.version) {
+      waVersion = latest.version;
+    }
+  } catch {
+    // Use fallback recent WA Web version
+  }
+
+  try {
+    sock = makeWASocket({
+      version: waVersion,
+      auth: {
+        creds: state.creds,
+        keys: makeCacheableSignalKeyStore(state.keys, logger),
+      },
+      logger,
+      browser: Browsers.windows('Desktop'),
+      printQRInTerminal: false,
+      markOnlineOnConnect: false,
+      syncFullHistory: false,
+      connectTimeoutMs: 60_000,
+      defaultQueryTimeoutMs: 60_000,
+      generateHighQualityLinkPreview: false,
+    });
+  } catch (err) {
+    connectionState = 'disconnected';
+    lastError = err instanceof Error ? err.message : String(err);
+    pushEvent('connection', { state: 'disconnected', error: lastError });
+    return;
+  }
 
   sock.ev.on('creds.update', saveCreds);
 
@@ -519,8 +556,10 @@ async function connectWhatsApp(): Promise<void> {
 
     if (qr) {
       try {
-        qrDataUrl = await QRCode.toDataURL(qr, { width: 280, margin: 2 });
+        qrDataUrl = await QRCode.toDataURL(qr, { width: 320, margin: 2, color: { dark: '#000000', light: '#ffffff' } });
         connectionState = 'qr';
+        lastError = null;
+        reconnectAttempts = 0;
         pushEvent('qr', { hasQr: true });
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err);
@@ -530,6 +569,8 @@ async function connectWhatsApp(): Promise<void> {
     if (connection === 'open') {
       connectionState = 'connected';
       qrDataUrl = null;
+      lastError = null;
+      reconnectAttempts = 0;
       const jid = sock?.user?.id || '';
       connectedPhone = normalizeBdPhone(jid.split(':')[0].split('@')[0]);
       connectedName = sock?.user?.name || 'WhatsApp Connected';
@@ -537,20 +578,49 @@ async function connectWhatsApp(): Promise<void> {
     }
 
     if (connection === 'close') {
-      const statusCode = (lastDisconnect?.error as Boom | undefined)?.output?.statusCode;
+      const boomErr = lastDisconnect?.error as Boom | undefined;
+      const statusCode = boomErr?.output?.statusCode;
+      const errMsg = boomErr?.message || (lastDisconnect?.error ? String(lastDisconnect.error) : 'Connection closed');
       const loggedOut = statusCode === DisconnectReason.loggedOut;
-      connectionState = 'disconnected';
+      const restartRequired = statusCode === DisconnectReason.restartRequired;
+
       qrDataUrl = null;
       sock = null;
-      pushEvent('connection', { state: 'disconnected', loggedOut });
+      connectionState = 'disconnected';
+
       if (loggedOut) {
         connectedPhone = null;
         connectedName = null;
+        lastError = 'Logged out from WhatsApp. Please scan the QR code again.';
         try {
           fs.rmSync(authDir, { recursive: true, force: true });
         } catch {
           // ignore
         }
+        pushEvent('connection', { state: 'disconnected', loggedOut: true });
+        return;
+      }
+
+      if (userDisconnected) {
+        lastError = null;
+        pushEvent('connection', { state: 'disconnected' });
+        return;
+      }
+
+      if (restartRequired) {
+        lastError = null;
+        reconnectAttempts = 0;
+        reconnectTimer = setTimeout(() => void connectWhatsApp(), 800);
+        return;
+      }
+
+      lastError = `WhatsApp closed (code ${statusCode ?? 'unknown'}): ${errMsg}`;
+      pushEvent('connection', { state: 'disconnected', error: lastError });
+
+      if (reconnectAttempts < 5) {
+        reconnectAttempts += 1;
+        const delayMs = Math.min(15_000, 1500 * reconnectAttempts);
+        reconnectTimer = setTimeout(() => void connectWhatsApp(), delayMs);
       }
     }
   });
@@ -564,6 +634,11 @@ async function connectWhatsApp(): Promise<void> {
 }
 
 async function disconnectWhatsApp(logout: boolean): Promise<void> {
+  userDisconnected = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   if (sock) {
     try {
       if (logout) {
@@ -578,6 +653,8 @@ async function disconnectWhatsApp(logout: boolean): Promise<void> {
   }
   connectionState = 'disconnected';
   qrDataUrl = null;
+  lastError = null;
+  reconnectAttempts = 0;
   if (logout) {
     connectedPhone = null;
     connectedName = null;
@@ -674,6 +751,30 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/logout') {
       await disconnectWhatsApp(true);
       sendJson(res, 200, { ok: true, connectionState });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/pair-code') {
+      const body = await readBody(req);
+      const rawPhone = String(body.phone || '');
+      let digits = rawPhone.replace(/\D/g, '');
+      if (digits.startsWith('0') && digits.length === 11) {
+        digits = `88${digits}`;
+      }
+      if (digits.length < 10) {
+        sendJson(res, 400, { error: 'Enter a valid WhatsApp phone number (e.g. 01712345678 or 8801712345678).' });
+        return;
+      }
+      if (!sock) {
+        await connectWhatsApp();
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+      if (!sock) {
+        sendJson(res, 503, { error: lastError || 'Could not initialize WhatsApp socket.' });
+        return;
+      }
+      const code = await sock.requestPairingCode(digits);
+      sendJson(res, 200, { ok: true, code });
       return;
     }
 

@@ -4,6 +4,9 @@ export interface WorkspaceInfo {
   workspacePath: string;
   customersDir: string;
   totalCustomers: number;
+  totalFiles?: number;
+  totalBytes?: number;
+  setupCompleted?: boolean;
 }
 
 export interface CustomerIndexEntry {
@@ -16,6 +19,7 @@ export interface CustomerIndexEntry {
   updatedAt: string;
   printCount: number;
   fileCount: number;
+  totalBytes?: number;
 }
 
 export interface CustomerRecord {
@@ -26,6 +30,10 @@ export interface CustomerRecord {
   fullPath: string;
   mimeType: string;
   sizeBytes: number;
+  sha256?: string;
+  tags?: string[];
+  pinned?: boolean;
+  notes?: string;
   toolSlug?: string;
   paperSize?: string;
   summary?: string;
@@ -39,6 +47,35 @@ export interface CustomerProfile extends CustomerIndexEntry {
 export interface CustomerDetail {
   profile: CustomerProfile;
   folderPath: string;
+  totalBytes?: number;
+}
+
+export interface GlobalFileHit {
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  folderName: string;
+  record: CustomerRecord;
+}
+
+export interface RescanSummary {
+  customersScanned: number;
+  filesAdded: number;
+  staleRemoved: number;
+  totalFiles: number;
+  totalBytes: number;
+}
+
+export interface OnboardingInput {
+  shopName: string;
+  ownerName: string;
+  address: string;
+  phone: string;
+  bkash: string;
+  nagad: string;
+  openingHours: string;
+  weeklyOffDay: string;
+  workspacePath?: string;
 }
 
 export interface ShopServiceItem {
@@ -285,11 +322,208 @@ export async function desktopGetWorkspace(): Promise<WorkspaceInfo> {
     return tauriInvoke<WorkspaceInfo>('get_shop_workspace');
   }
   const list = await getShopValue<CustomerIndexEntry[]>(WEB_CUSTOMERS_KEY, []);
+  const setupDone = await getShopValue<boolean>('twi:shop:setup-completed', false);
   return {
     workspacePath: 'Browser IndexedDB Archive (Install Windows App for Local Folders)',
     customersDir: 'IndexedDB://twi-shop/customers',
     totalCustomers: list.length,
+    totalFiles: list.reduce((sum, c) => sum + c.fileCount, 0),
+    totalBytes: list.reduce((sum, c) => sum + (c.totalBytes ?? 0), 0),
+    setupCompleted: setupDone,
   };
+}
+
+export async function desktopCompleteOnboarding(input: OnboardingInput): Promise<WorkspaceInfo> {
+  if (isDesktopApp()) {
+    return tauriInvoke<WorkspaceInfo>('complete_shop_onboarding', { input });
+  }
+  const current = await desktopGetShopContext();
+  await desktopSaveShopContext({
+    ...current,
+    shopName: input.shopName.trim(),
+    ownerName: input.ownerName.trim(),
+    address: input.address.trim(),
+    phone: input.phone.trim(),
+    paymentNumbers: {
+      ...current.paymentNumbers,
+      bkash: input.bkash.trim(),
+      nagad: input.nagad.trim(),
+    },
+    openingHours: input.openingHours.trim() || current.openingHours,
+    weeklyOffDay: input.weeklyOffDay.trim() || current.weeklyOffDay,
+  });
+  await setShopValue('twi:shop:setup-completed', true);
+  const ws = await desktopGetWorkspace();
+  return { ...ws, setupCompleted: true };
+}
+
+export async function desktopSaveCustomerFile(input: {
+  customerId?: string | null;
+  category: 'prints' | 'whatsapp' | 'exports' | 'uploads';
+  fileName: string;
+  base64Data: string;
+  mimeType: string;
+  toolSlug?: string;
+  summary?: string;
+}): Promise<CustomerRecord> {
+  if (isDesktopApp()) {
+    return tauriInvoke<CustomerRecord>('save_customer_file', {
+      customerId: input.customerId ?? null,
+      category: input.category,
+      fileName: input.fileName,
+      base64Data: input.base64Data,
+      mimeType: input.mimeType,
+      toolSlug: input.toolSlug ?? null,
+      summary: input.summary ?? null,
+    });
+  }
+  const targetId = input.customerId || 'walk_in_general';
+  const now = new Date().toISOString();
+  const id = `rec_${Date.now()}`;
+  const rec: CustomerRecord = {
+    id,
+    category: input.category,
+    fileName: input.fileName,
+    relativePath: `${input.category}/${input.fileName}`,
+    fullPath: `idb://${targetId}/${id}`,
+    mimeType: input.mimeType,
+    sizeBytes: Math.floor((input.base64Data.length * 3) / 4),
+    tags: [],
+    pinned: false,
+    notes: '',
+    toolSlug: input.toolSlug,
+    summary: input.summary,
+    createdAt: now,
+  };
+  const allRecords = await getShopValue<Record<string, CustomerRecord[]>>(WEB_RECORDS_KEY, {});
+  allRecords[targetId] = [rec, ...(allRecords[targetId] ?? [])];
+  await setShopValue(WEB_RECORDS_KEY, allRecords);
+  return rec;
+}
+
+export async function desktopUpdateCustomerRecord(input: {
+  customerId: string;
+  recordId: string;
+  newFileName?: string;
+  tags?: string[];
+  pinned?: boolean;
+  notes?: string;
+}): Promise<CustomerRecord> {
+  if (isDesktopApp()) {
+    return tauriInvoke<CustomerRecord>('update_customer_record', {
+      customerId: input.customerId,
+      recordId: input.recordId,
+      newFileName: input.newFileName ?? null,
+      tags: input.tags ?? null,
+      pinned: input.pinned ?? null,
+      notes: input.notes ?? null,
+    });
+  }
+  const allRecords = await getShopValue<Record<string, CustomerRecord[]>>(WEB_RECORDS_KEY, {});
+  const list = allRecords[input.customerId] ?? [];
+  const idx = list.findIndex((r) => r.id === input.recordId);
+  if (idx < 0) throw new Error('File record not found');
+  list[idx] = {
+    ...list[idx],
+    fileName: input.newFileName?.trim() || list[idx].fileName,
+    tags: input.tags ?? list[idx].tags ?? [],
+    pinned: input.pinned ?? list[idx].pinned ?? false,
+    notes: input.notes ?? list[idx].notes ?? '',
+  };
+  allRecords[input.customerId] = list;
+  await setShopValue(WEB_RECORDS_KEY, allRecords);
+  return list[idx];
+}
+
+export async function desktopDeleteCustomerRecord(customerId: string, recordId: string): Promise<void> {
+  if (isDesktopApp()) {
+    await tauriInvoke('delete_customer_record', { customerId, recordId });
+    return;
+  }
+  const allRecords = await getShopValue<Record<string, CustomerRecord[]>>(WEB_RECORDS_KEY, {});
+  allRecords[customerId] = (allRecords[customerId] ?? []).filter((r) => r.id !== recordId);
+  await setShopValue(WEB_RECORDS_KEY, allRecords);
+}
+
+export async function desktopMoveCustomerRecord(
+  fromCustomerId: string,
+  toCustomerId: string,
+  recordId: string,
+): Promise<CustomerRecord> {
+  if (isDesktopApp()) {
+    return tauriInvoke<CustomerRecord>('move_customer_record', {
+      fromCustomerId,
+      toCustomerId,
+      recordId,
+    });
+  }
+  const allRecords = await getShopValue<Record<string, CustomerRecord[]>>(WEB_RECORDS_KEY, {});
+  const src = allRecords[fromCustomerId] ?? [];
+  const idx = src.findIndex((r) => r.id === recordId);
+  if (idx < 0) throw new Error('Record not found');
+  const [moved] = src.splice(idx, 1);
+  allRecords[fromCustomerId] = src;
+  allRecords[toCustomerId] = [moved, ...(allRecords[toCustomerId] ?? [])];
+  await setShopValue(WEB_RECORDS_KEY, allRecords);
+  return moved;
+}
+
+export async function desktopRescanWorkspace(): Promise<RescanSummary> {
+  if (isDesktopApp()) {
+    return tauriInvoke<RescanSummary>('rescan_shop_workspace');
+  }
+  const list = await getShopValue<CustomerIndexEntry[]>(WEB_CUSTOMERS_KEY, []);
+  return {
+    customersScanned: list.length,
+    filesAdded: 0,
+    staleRemoved: 0,
+    totalFiles: list.reduce((s, c) => s + c.fileCount, 0),
+    totalBytes: list.reduce((s, c) => s + (c.totalBytes ?? 0), 0),
+  };
+}
+
+export async function desktopSearchAllFiles(query: string): Promise<GlobalFileHit[]> {
+  if (isDesktopApp()) {
+    return tauriInvoke<GlobalFileHit[]>('search_all_customer_files', { query });
+  }
+  const q = query.trim().toLowerCase();
+  const list = await getShopValue<CustomerIndexEntry[]>(WEB_CUSTOMERS_KEY, []);
+  const allRecords = await getShopValue<Record<string, CustomerRecord[]>>(WEB_RECORDS_KEY, {});
+  const hits: GlobalFileHit[] = [];
+  for (const c of list) {
+    for (const rec of allRecords[c.id] ?? []) {
+      const ok =
+        !q ||
+        rec.fileName.toLowerCase().includes(q) ||
+        c.name.toLowerCase().includes(q) ||
+        c.phone.toLowerCase().includes(q) ||
+        (rec.tags ?? []).some((t) => t.toLowerCase().includes(q));
+      if (ok) {
+        hits.push({
+          customerId: c.id,
+          customerName: c.name,
+          customerPhone: c.phone,
+          folderName: c.folderName,
+          record: rec,
+        });
+      }
+    }
+  }
+  return hits;
+}
+
+export async function desktopMergeCustomers(sourceId: string, targetId: string): Promise<CustomerIndexEntry> {
+  if (isDesktopApp()) {
+    return tauriInvoke<CustomerIndexEntry>('merge_customers', { sourceId, targetId });
+  }
+  const list = await getShopValue<CustomerIndexEntry[]>(WEB_CUSTOMERS_KEY, []);
+  const target = list.find((c) => c.id === targetId);
+  if (!target) throw new Error('Target customer not found');
+  return target;
+}
+
+export async function waRequestPairingCode(phone: string): Promise<{ ok: boolean; code: string }> {
+  return tauriInvoke<{ ok: boolean; code: string }>('whatsapp_request_pairing_code', { phone });
 }
 
 export async function desktopPickAndSetWorkspace(): Promise<WorkspaceInfo | null> {

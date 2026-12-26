@@ -8,8 +8,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State};
 
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
 pub struct BridgeProcessState {
     inner: Arc<Mutex<Option<RunningBridge>>>,
+    last_stderr: Arc<Mutex<Vec<String>>>,
 }
 
 struct RunningBridge {
@@ -22,6 +29,7 @@ impl Default for BridgeProcessState {
     fn default() -> Self {
         Self {
             inner: Arc::new(Mutex::new(None)),
+            last_stderr: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -45,11 +53,23 @@ fn generate_token() -> String {
 
 fn find_bridge_script(app: &AppHandle) -> Result<PathBuf, String> {
     if let Ok(res_dir) = app.path().resource_dir() {
+        // Tauri v2 maps relative parent resource paths (../whatsapp-bridge/...) under _up_/
+        let up_path = res_dir
+            .join("_up_")
+            .join("whatsapp-bridge")
+            .join("dist")
+            .join("bridge.cjs");
+        if up_path.exists() {
+            return Ok(up_path);
+        }
         let direct = res_dir.join("bridge.cjs");
         if direct.exists() {
             return Ok(direct);
         }
-        let nested = res_dir.join("whatsapp-bridge").join("dist").join("bridge.cjs");
+        let nested = res_dir
+            .join("whatsapp-bridge")
+            .join("dist")
+            .join("bridge.cjs");
         if nested.exists() {
             return Ok(nested);
         }
@@ -64,8 +84,22 @@ fn find_bridge_script(app: &AppHandle) -> Result<PathBuf, String> {
         return Ok(dev_path);
     }
 
-    Err("WhatsApp bridge script (bridge.cjs) not found. Please build whatsapp-bridge first."
-        .to_string())
+    Err("WhatsApp bridge script (bridge.cjs) not found inside app resources.".to_string())
+}
+
+fn resolve_node_executable() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        for candidate in [
+            r"C:\Program Files\nodejs\node.exe",
+            r"C:\Program Files (x86)\nodejs\node.exe",
+        ] {
+            if PathBuf::from(candidate).exists() {
+                return candidate.to_string();
+            }
+        }
+    }
+    "node".to_string()
 }
 
 fn ensure_running(app: &AppHandle, state: &State<BridgeProcessState>) -> Result<(u16, String), String> {
@@ -85,9 +119,14 @@ fn ensure_running(app: &AppHandle, state: &State<BridgeProcessState>) -> Result<
     let script = find_bridge_script(app)?;
     let shop_root = resolve_workspace_root(app)?;
     let token = generate_token();
+    let node_bin = resolve_node_executable();
 
-    let mut child = Command::new("node")
-        .arg(&script)
+    if let Ok(mut errs) = state.last_stderr.lock() {
+        errs.clear();
+    }
+
+    let mut cmd = Command::new(&node_bin);
+    cmd.arg(&script)
         .arg("--port")
         .arg("0")
         .arg("--token")
@@ -95,16 +134,41 @@ fn ensure_running(app: &AppHandle, state: &State<BridgeProcessState>) -> Result<
         .arg("--shop-root")
         .arg(&shop_root)
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("Failed to start Node.js WhatsApp bridge: {e}. Ensure Node.js 20+ is installed."))?;
+        .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd.spawn().map_err(|e| {
+        format!(
+            "Failed to start Node.js WhatsApp bridge ({node_bin}): {e}. Please install Node.js 20+ on this PC."
+        )
+    })?;
 
     let stdout = child
         .stdout
         .take()
         .ok_or_else(|| "Failed to capture bridge stdout".to_string())?;
 
+    if let Some(stderr) = child.stderr.take() {
+        let stderr_buf = Arc::clone(&state.last_stderr);
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stderr);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Ok(mut errs) = stderr_buf.lock() {
+                    errs.push(line);
+                    if errs.len() > 20 {
+                        errs.remove(0);
+                    }
+                }
+            }
+        });
+    }
+
     let (tx, rx) = std::sync::mpsc::channel::<Result<u16, String>>();
+    let stderr_for_err = Arc::clone(&state.last_stderr);
     std::thread::spawn(move || {
         let reader = BufReader::new(stdout);
         for line in reader.lines().map_while(Result::ok) {
@@ -117,14 +181,23 @@ fn ensure_running(app: &AppHandle, state: &State<BridgeProcessState>) -> Result<
                 }
             }
         }
-        let _ = tx.send(Err("WhatsApp bridge exited before reporting ready".to_string()));
+        let err_tail = stderr_for_err
+            .lock()
+            .ok()
+            .map(|e| e.join(" | "))
+            .unwrap_or_default();
+        let msg = if err_tail.is_empty() {
+            "WhatsApp bridge exited before reporting ready".to_string()
+        } else {
+            format!("WhatsApp bridge exited: {err_tail}")
+        };
+        let _ = tx.send(Err(msg));
     });
 
     let port = rx
-        .recv_timeout(Duration::from_secs(12))
+        .recv_timeout(Duration::from_secs(15))
         .map_err(|_| "Timed out waiting for WhatsApp bridge to start".to_string())??;
 
-    // Wait briefly for /health
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(5) {
         if ureq::get(&format!("http://127.0.0.1:{port}/health"))
@@ -163,7 +236,7 @@ fn bridge_request(
         _ => ureq::get(&url),
     }
     .set("X-Bridge-Token", &token)
-    .timeout(Duration::from_secs(20));
+    .timeout(Duration::from_secs(25));
 
     let resp = match body {
         Some(payload) => req.send_json(payload),
@@ -189,6 +262,21 @@ pub fn whatsapp_stop(state: State<BridgeProcessState>) -> Result<Value, String> 
 #[tauri::command]
 pub fn whatsapp_logout(app: AppHandle, state: State<BridgeProcessState>) -> Result<Value, String> {
     bridge_request(&app, &state, "POST", "/logout", Some(json!({})))
+}
+
+#[tauri::command]
+pub fn whatsapp_request_pairing_code(
+    app: AppHandle,
+    state: State<BridgeProcessState>,
+    phone: String,
+) -> Result<Value, String> {
+    bridge_request(
+        &app,
+        &state,
+        "POST",
+        "/pair-code",
+        Some(json!({ "phone": phone })),
+    )
 }
 
 #[tauri::command]

@@ -5,11 +5,7 @@ import { TOOL_BY_ID } from '../../data/tools';
 import { ToolIcon } from '../ToolIcon';
 
 export function QuickDock() {
-  const {
-    shopModeEnabled,
-    pinnedToolIds,
-    runPrivacyWipe,
-  } = useShop();
+  const { shopModeEnabled, pinnedToolIds, runPrivacyWipe } = useShop();
   const location = useLocation();
 
   if (!shopModeEnabled && !location.pathname.startsWith('/shop')) {
@@ -18,7 +14,7 @@ export function QuickDock() {
 
   return (
     <div
-      className="border-b border-indigo-200 bg-indigo-50/90 dark:border-indigo-900/60 dark:bg-indigo-950/40"
+      className="border-b border-neutral-300 bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-950"
       role="region"
       aria-label="Shop Mode Quick Counter Dock"
     >
@@ -26,7 +22,7 @@ export function QuickDock() {
         <div className="flex flex-wrap items-center gap-1.5">
           <Link
             to="/shop"
-            className="mr-1 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-700"
+            className="mr-1 inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-2.5 py-1 text-xs font-semibold text-white hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
           >
             <Store className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Counter Dock</span>
@@ -43,11 +39,17 @@ export function QuickDock() {
                 title={`F${index + 1}: ${tool.title}`}
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                   active
-                    ? 'border-indigo-500 bg-white text-indigo-700 shadow-sm dark:border-indigo-400 dark:bg-slate-900 dark:text-indigo-300'
-                    : 'border-indigo-200/80 bg-white/80 text-slate-700 hover:border-indigo-400 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:border-indigo-500'
+                    ? 'border-neutral-950 bg-neutral-950 text-white dark:border-white dark:bg-white dark:text-black'
+                    : 'border-neutral-300 bg-white text-neutral-800 hover:border-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:border-white'
                 }`}
               >
-                <kbd className="rounded bg-indigo-100 px-1 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-900/70 dark:text-indigo-200">
+                <kbd
+                  className={`rounded px-1 py-0.5 text-[10px] font-bold ${
+                    active
+                      ? 'bg-white/20 text-white dark:bg-black/15 dark:text-black'
+                      : 'bg-neutral-200 text-neutral-900 dark:bg-neutral-800 dark:text-neutral-200'
+                  }`}
+                >
                   F{index + 1}
                 </kbd>
                 <ToolIcon name={tool.icon} className="h-3.5 w-3.5 shrink-0" />
@@ -61,11 +63,11 @@ export function QuickDock() {
           type="button"
           onClick={() => void runPrivacyWipe()}
           title="Clear current customer photos, NIDs, CVs, and session data (Alt+W)"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300 dark:hover:bg-rose-900/60"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-900 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-950 transition hover:bg-neutral-950 hover:text-white dark:border-neutral-400 dark:bg-black dark:text-white dark:hover:bg-white dark:hover:text-black"
         >
           <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Privacy Wipe</span>
-          <kbd className="rounded bg-rose-200/80 px-1 py-0.5 text-[10px] font-bold text-rose-900 dark:bg-rose-900 dark:text-rose-200">
+          <kbd className="rounded bg-neutral-200 px-1 py-0.5 text-[10px] font-bold text-neutral-900 dark:bg-neutral-800 dark:text-neutral-200">
             Alt+W
           </kbd>
         </button>

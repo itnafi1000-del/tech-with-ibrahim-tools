@@ -1,19 +1,49 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Pin, Search, ShieldCheck, Store } from 'lucide-react';
+import {
+  ArrowRight,
+  FolderOpen,
+  MessageCircle,
+  Pin,
+  Printer,
+  Search,
+  Settings,
+  Store,
+  Users,
+} from 'lucide-react';
 import { ConnectivityBadge } from '../components/ConnectivityBadge';
 import { ToolIcon } from '../components/ToolIcon';
+import { useCustomer } from '../context/CustomerContext';
 import { useShop } from '../context/ShopContext';
-import { getToolsBySuite, SUITE_BY_ID, TOOL_SUITES, TOOLS } from '../data/tools';
+import { getToolsBySuite, SUITE_BY_ID, TOOL_BY_ID, TOOL_SUITES, TOOLS } from '../data/tools';
+import { isDesktopApp } from '../lib/desktop';
 import type { ToolSuiteId } from '../types/tool';
 
 type ModeFilter = 'all' | 'offline' | 'online';
+
+const PRIORITY_TOOL_IDS = [
+  'photo-print-sheet',
+  'id-print-studio',
+  'govt-job-pack',
+  'toner-saver-enhancer',
+  'shop-cash-memo',
+  'cv-maker',
+  'pdf-merger',
+  'unicode-bijoy',
+];
+
+function formatBytes(bytes = 0): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export function HomePage() {
   const [selectedSuite, setSelectedSuite] = useState<'all' | ToolSuiteId>('all');
   const [modeFilter, setModeFilter] = useState<ModeFilter>('all');
   const [filterText, setFilterText] = useState('');
-  const { pinnedToolIds, pinToolToSlot, unpinTool } = useShop();
+  const { pinnedToolIds, pinToolToSlot, unpinTool, branding } = useShop();
+  const { workspace, customers, activeCustomer, openPath } = useCustomer();
 
   const offlineCapableCount = useMemo(
     () => TOOLS.filter((t) => t.executionMode !== 'online').length,
@@ -22,6 +52,16 @@ export function HomePage() {
   const onlineCount = useMemo(
     () => TOOLS.filter((t) => t.executionMode === 'online').length,
     [],
+  );
+
+  const priorityTools = useMemo(
+    () => PRIORITY_TOOL_IDS.map((id) => TOOL_BY_ID[id]).filter(Boolean),
+    [],
+  );
+
+  const totalPrints = useMemo(
+    () => customers.reduce((sum, c) => sum + c.printCount, 0),
+    [customers],
   );
 
   const filteredTools = useMemo(() => {
@@ -37,225 +77,317 @@ export function HomePage() {
   }, [selectedSuite, modeFilter, filterText]);
 
   return (
-      <div className="space-y-8">
-        <section className="relative overflow-hidden rounded-3xl border border-slate-200 bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 p-6 text-white shadow-lg sm:p-8 dark:border-slate-800">
-          <div className="max-w-3xl space-y-4">
-            <div className="inline-flex items-center gap-2 rounded-full border border-indigo-400/30 bg-indigo-500/15 px-3 py-1 text-xs font-semibold text-indigo-200">
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>100% Free Personal Brand Suite — Zero Ads, Zero Caps</span>
-            </div>
-            <h1 className="text-2xl font-extrabold tracking-tight sm:text-4xl">
-              Tech With Ibrahim Tools
-            </h1>
-            <p className="text-sm leading-relaxed text-slate-300 sm:text-base">
-              All 71 studio, PDF, image, Bangla, document, Bangladesh utility, and developer tools in one offline-first PWA. {offlineCapableCount} tools run directly inside your browser without uploading customer files, alongside {onlineCount} live network utilities.
+    <div className="space-y-6">
+      {/* Compact Monochrome Command Header */}
+      <section className="rounded-3xl border border-neutral-300 bg-neutral-950 p-6 text-white shadow-sm sm:p-7 dark:border-neutral-800 dark:bg-neutral-950">
+        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-bold tracking-widest text-neutral-400 uppercase">
+              Shop Command Center · {offlineCapableCount} Offline · {onlineCount} Online
             </p>
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Link
-                to="/shop"
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-400"
-              >
-                <Store className="h-4 w-4" aria-hidden="true" />
-                <span>Open Shop Mode Workstation</span>
-              </Link>
-              <Link
-                to="/suite/studio"
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800/70 px-4 py-2.5 text-sm font-semibold text-slate-100 transition hover:bg-slate-800"
-              >
-                <span>Explore Studio Suite</span>
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </Link>
-            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+              {branding.shopName || 'Tech With Ibrahim Tools'}
+            </h1>
+            <p className="text-xs text-neutral-300 sm:text-sm">
+              {branding.address || 'Fast offline-first workstation for computer, photocopy & studio shops.'}
+              {branding.phone ? ` · ${branding.phone}` : ''}
+            </p>
           </div>
-        </section>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to="/customers"
+              className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2 text-xs font-bold text-black transition hover:bg-neutral-200"
+            >
+              <Users className="h-4 w-4" />
+              <span>Customers &amp; Prints</span>
+            </Link>
+            <Link
+              to="/whatsapp"
+              className="inline-flex items-center gap-2 rounded-xl border border-neutral-700 bg-neutral-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-neutral-800"
+            >
+              <MessageCircle className="h-4 w-4" />
+              <span>WhatsApp Hub</span>
+            </Link>
+            <Link
+              to="/shop"
+              className="inline-flex items-center gap-2 rounded-xl border border-neutral-700 bg-neutral-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-neutral-800"
+            >
+              <Settings className="h-4 w-4" />
+              <span>Shop Profile</span>
+            </Link>
+          </div>
+        </div>
+      </section>
 
-        <section aria-label="Tool Suites Overview" className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-              8 Specialized Tool Suites
+      {/* Priority Urgent Daily Tasks Grid */}
+      <section aria-label="Urgent Daily Shop Tasks" className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-bold text-neutral-950 dark:text-white">
+              Urgent Daily Tasks
             </h2>
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              {TOOLS.length} Total Tools
+            <p className="text-xs text-neutral-600 dark:text-neutral-400">
+              One-click access to the most-used studio, print, and customer tools.
+            </p>
+          </div>
+          <Link
+            to="/shop"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-900 underline underline-offset-4 hover:text-neutral-600 dark:text-white dark:hover:text-neutral-300"
+          >
+            <Store className="h-3.5 w-3.5" />
+            Customize F1-F8
+          </Link>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {priorityTools.map((tool) => (
+            <Link
+              key={tool.id}
+              to={`/tools/${tool.slug}`}
+              className="group flex flex-col justify-between rounded-2xl border border-neutral-300 bg-white p-4 transition hover:border-neutral-950 hover:shadow-md dark:border-neutral-800 dark:bg-neutral-950 dark:hover:border-white"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-950 text-white transition group-hover:scale-105 dark:bg-white dark:text-black">
+                  <ToolIcon name={tool.icon} className="h-5 w-5" />
+                </div>
+                <ArrowRight className="h-4 w-4 text-neutral-400 transition group-hover:translate-x-0.5 group-hover:text-neutral-950 dark:group-hover:text-white" />
+              </div>
+              <div className="mt-3">
+                <h3 className="text-sm font-bold text-neutral-950 dark:text-white">
+                  {tool.title}
+                </h3>
+                <p className="mt-0.5 line-clamp-1 text-xs text-neutral-600 dark:text-neutral-400">
+                  {tool.description}
+                </p>
+              </div>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      {/* Quick Activity & Status Strip */}
+      <section className="grid gap-3 md:grid-cols-3">
+        <div className="rounded-2xl border border-neutral-300 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+              Active Customer
             </span>
+            <Users className="h-4 w-4 text-neutral-500" />
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {TOOL_SUITES.map((suite) => {
-              const count = getToolsBySuite(suite.id).length;
-              return (
-                <Link
-                  key={suite.id}
-                  to={`/suite/${suite.id}`}
-                  className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-xs transition hover:-translate-y-0.5 hover:border-indigo-400 hover:shadow-md dark:border-slate-800 dark:bg-slate-900 dark:hover:border-indigo-500"
-                >
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400">
-                        <ToolIcon name={suite.icon} className="h-5 w-5" />
-                      </div>
-                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                        {count} tools
-                      </span>
-                    </div>
-                    <h3 className="mt-3 text-sm font-bold text-slate-900 group-hover:text-indigo-600 dark:text-white dark:group-hover:text-indigo-400">
-                      {suite.title}
-                    </h3>
-                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                      {suite.description}
-                    </p>
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
-        </section>
-
-        <section aria-label="All Tools Directory" className="space-y-4">
-          <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="relative flex-1">
-                <Search
-                  className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
-                  aria-hidden="true"
-                />
-                <input
-                  type="text"
-                  value={filterText}
-                  onChange={(e) => setFilterText(e.target.value)}
-                  placeholder="Filter tools on this page..."
-                  className="w-full rounded-xl border border-slate-300 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-900"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    ['all', `All (${TOOLS.length})`],
-                    ['offline', `Offline Ready (${offlineCapableCount})`],
-                    ['online', `Online Required (${onlineCount})`],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setModeFilter(key)}
-                    className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                      modeFilter === key
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
+          <p className="mt-2 truncate text-base font-bold text-neutral-950 dark:text-white">
+            {activeCustomer ? activeCustomer.name : 'Walk-In General'}
+          </p>
+          <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+            {activeCustomer
+              ? `${activeCustomer.phone || 'No phone'} · ${activeCustomer.printCount} prints`
+              : 'Select a customer above to auto-save every print.'}
+          </p>
+          <div className="mt-3 flex gap-2">
+            <Link
+              to="/customers"
+              className="rounded-lg bg-neutral-950 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
+            >
+              Open Archive
+            </Link>
+            {isDesktopApp() && workspace ? (
               <button
                 type="button"
-                onClick={() => setSelectedSuite('all')}
-                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                  selectedSuite === 'all'
-                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
-                }`}
+                onClick={() => void openPath(workspace.workspacePath)}
+                className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 px-2.5 py-1.5 text-[11px] font-semibold text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-900"
               >
-                All Suites
+                <FolderOpen className="h-3.5 w-3.5" />
+                Folder
               </button>
-              {TOOL_SUITES.map((s) => (
+            ) : null}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-neutral-300 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+              Archive Summary
+            </span>
+            <Printer className="h-4 w-4 text-neutral-500" />
+          </div>
+          <p className="mt-2 text-2xl font-extrabold text-neutral-950 dark:text-white">
+            {customers.length} <span className="text-sm font-medium text-neutral-500">customers</span>
+          </p>
+          <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+            {totalPrints} saved prints · {formatBytes(workspace?.totalBytes ?? 0)} on disk
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-neutral-300 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+              WhatsApp Automation
+            </span>
+            <MessageCircle className="h-4 w-4 text-neutral-500" />
+          </div>
+          <p className="mt-2 text-base font-bold text-neutral-950 dark:text-white">
+            Separate Optional Module
+          </p>
+          <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+            Link via QR or Pairing Code to auto-save customer files &amp; detect print orders.
+          </p>
+          <Link
+            to="/whatsapp"
+            className="mt-3 inline-flex items-center gap-1 rounded-lg border border-neutral-950 px-3 py-1.5 text-[11px] font-semibold text-neutral-950 hover:bg-neutral-950 hover:text-white dark:border-white dark:text-white dark:hover:bg-white dark:hover:text-black"
+          >
+            Open WhatsApp Hub
+            <ArrowRight className="h-3 w-3" />
+          </Link>
+        </div>
+      </section>
+
+      {/* All 71 Tools Directory */}
+      <section aria-label="All Tools Directory" className="space-y-4">
+        <div className="flex flex-col gap-3 rounded-2xl border border-neutral-300 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-neutral-400"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                placeholder="Filter all 71 tools..."
+                className="w-full rounded-xl border border-neutral-300 bg-neutral-50 py-2 pr-3 pl-9 text-sm text-neutral-950 placeholder-neutral-500 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-white dark:focus:border-white"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ['all', `All (${TOOLS.length})`],
+                  ['offline', `Offline Ready (${offlineCapableCount})`],
+                  ['online', `Online Required (${onlineCount})`],
+                ] as const
+              ).map(([key, label]) => (
                 <button
-                  key={s.id}
+                  key={key}
                   type="button"
-                  onClick={() => setSelectedSuite(s.id)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                    selectedSuite === s.id
-                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                  onClick={() => setModeFilter(key)}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                    modeFilter === key
+                      ? 'bg-neutral-950 text-white dark:bg-white dark:text-black'
+                      : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800'
                   }`}
                 >
-                  {s.title}
+                  {label}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredTools.map((tool) => {
-              const isPinned = pinnedToolIds.includes(tool.id);
-              const pinIdx = pinnedToolIds.indexOf(tool.id);
-              return (
-                <article
-                  key={tool.id}
-                  data-tool-id={tool.id}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-indigo-400 hover:shadow-md dark:border-slate-800 dark:bg-slate-900 dark:hover:border-indigo-500"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400">
-                        <ToolIcon name={tool.icon} className="h-5 w-5" />
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <ConnectivityBadge
-                          mode={tool.executionMode}
-                          requiresWasmPack={tool.requiresWasmPack}
-                          compact
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            isPinned ? unpinTool(tool.id) : pinToolToSlot(tool.id)
-                          }
-                          title={
-                            isPinned
-                              ? `Pinned to F${pinIdx + 1} (click to unpin)`
-                              : 'Pin to Shop Mode Quick Dock'
-                          }
-                          className={`rounded-lg p-1.5 text-xs transition ${
-                            isPinned
-                              ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300'
-                              : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200'
-                          }`}
-                          aria-label={
-                            isPinned
-                              ? `Unpin ${tool.title}`
-                              : `Pin ${tool.title} to Quick Dock`
-                          }
-                        >
-                          <Pin className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <Link to={`/tools/${tool.slug}`} className="mt-3 block group">
-                      <h3 className="text-sm font-bold text-slate-900 group-hover:text-indigo-600 dark:text-white dark:group-hover:text-indigo-400">
-                        {tool.title}
-                      </h3>
-                      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                        {tool.description}
-                      </p>
-                    </Link>
-                  </div>
-
-                  <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
-                    <Link
-                      to={`/suite/${tool.suite}`}
-                      className="text-[11px] font-medium text-slate-500 hover:text-indigo-600 dark:text-slate-400"
-                    >
-                      {SUITE_BY_ID[tool.suite]?.title}
-                    </Link>
-                    <Link
-                      to={`/tools/${tool.slug}`}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
-                    >
-                      <span>Open</span>
-                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Link>
-                  </div>
-                </article>
-              );
-            })}
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelectedSuite('all')}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                selectedSuite === 'all'
+                  ? 'bg-neutral-950 text-white dark:bg-white dark:text-black'
+                  : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200 dark:bg-neutral-900 dark:text-neutral-300'
+              }`}
+            >
+              All Suites
+            </button>
+            {TOOL_SUITES.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setSelectedSuite(s.id)}
+                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                  selectedSuite === s.id
+                    ? 'bg-neutral-950 text-white dark:bg-white dark:text-black'
+                    : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200 dark:bg-neutral-900 dark:text-neutral-300'
+                }`}
+              >
+                {s.title} ({getToolsBySuite(s.id).length})
+              </button>
+            ))}
           </div>
-        </section>
-      </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredTools.map((tool) => {
+            const isPinned = pinnedToolIds.includes(tool.id);
+            const pinIdx = pinnedToolIds.indexOf(tool.id);
+            return (
+              <article
+                key={tool.id}
+                data-tool-id={tool.id}
+                className="flex flex-col justify-between rounded-2xl border border-neutral-200 bg-white p-4 transition hover:border-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:border-white"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-neutral-200 bg-neutral-100 text-neutral-950 dark:border-neutral-800 dark:bg-neutral-900 dark:text-white">
+                      <ToolIcon name={tool.icon} className="h-4 w-4" />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <ConnectivityBadge
+                        mode={tool.executionMode}
+                        requiresWasmPack={tool.requiresWasmPack}
+                        compact
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isPinned ? unpinTool(tool.id) : pinToolToSlot(tool.id)
+                        }
+                        title={
+                          isPinned
+                            ? `Pinned to F${pinIdx + 1} (click to unpin)`
+                            : 'Pin to Shop Mode Quick Dock'
+                        }
+                        className={`rounded-lg p-1.5 text-xs transition ${
+                          isPinned
+                            ? 'bg-neutral-950 text-white dark:bg-white dark:text-black'
+                            : 'text-neutral-400 hover:bg-neutral-100 hover:text-neutral-950 dark:hover:bg-neutral-800 dark:hover:text-white'
+                        }`}
+                        aria-label={
+                          isPinned
+                            ? `Unpin ${tool.title}`
+                            : `Pin ${tool.title} to Quick Dock`
+                        }
+                      >
+                        <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <Link to={`/tools/${tool.slug}`} className="group mt-3 block">
+                    <h3 className="text-sm font-bold text-neutral-950 dark:text-white">
+                      {tool.title}
+                    </h3>
+                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
+                      {tool.description}
+                    </p>
+                  </Link>
+                </div>
+
+                <div className="mt-4 flex items-center justify-between border-t border-neutral-100 pt-3 dark:border-neutral-900">
+                  <Link
+                    to={`/suite/${tool.suite}`}
+                    className="text-[11px] font-medium text-neutral-500 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
+                  >
+                    {SUITE_BY_ID[tool.suite]?.title}
+                  </Link>
+                  <Link
+                    to={`/tools/${tool.slug}`}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-950 hover:underline dark:text-white"
+                  >
+                    <span>Open</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+    </div>
   );
 }

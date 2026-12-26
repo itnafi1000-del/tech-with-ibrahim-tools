@@ -5,6 +5,7 @@ import {
   Monitor,
   Moon,
   Search,
+  Settings,
   Store,
   Sun,
   Wifi,
@@ -20,29 +21,31 @@ interface HeaderProps {
   onOpenSearch: () => void;
   onOpenAssistant: () => void;
   onToggleSidebar: () => void;
+  onOpenShopSetup: () => void;
 }
 
 export function Header({
   onOpenSearch,
   onOpenAssistant,
   onToggleSidebar,
+  onOpenShopSetup,
 }: HeaderProps) {
   const { isOnline, canInstall, isInstalled, promptInstall } = useNetwork();
   const { theme, cycleTheme } = useTheme();
-  const { shopModeEnabled, toggleShopMode } = useShop();
+  const { shopModeEnabled, toggleShopMode, branding } = useShop();
 
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
   const themeLabel =
-    theme === 'dark' ? 'Dark' : theme === 'light' ? 'Light' : 'System';
+    theme === 'dark' ? 'Night' : theme === 'light' ? 'Light' : 'System';
 
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+    <header className="sticky top-0 z-40 border-b border-neutral-200 bg-white/95 backdrop-blur dark:border-neutral-800 dark:bg-black/95">
       <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-4 sm:px-6">
         <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={onToggleSidebar}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 lg:hidden dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-neutral-300 text-neutral-800 hover:bg-neutral-100 lg:hidden dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-900"
             aria-label="Toggle navigation menu"
           >
             <Menu className="h-4 w-4" />
@@ -52,14 +55,16 @@ export function Header({
             <img
               src={`${import.meta.env.BASE_URL}icons/icon.svg`}
               alt=""
-              className="h-8 w-8 rounded-xl shadow-sm"
+              className="h-8 w-8 rounded-xl border border-neutral-200 dark:border-neutral-800"
             />
             <div className="leading-tight">
-              <span className="block text-sm font-bold tracking-tight text-slate-900 dark:text-white sm:text-base">
-                Tech With Ibrahim Tools
+              <span className="block text-sm font-bold tracking-tight text-neutral-950 dark:text-white sm:text-base">
+                {branding.shopName && branding.shopName !== 'Tech With Ibrahim Studio'
+                  ? branding.shopName
+                  : 'Tech With Ibrahim Tools'}
               </span>
-              <span className="hidden text-[11px] font-medium text-slate-500 dark:text-slate-400 sm:block">
-                71 Free Offline-First Tools
+              <span className="hidden text-[11px] font-medium text-neutral-500 dark:text-neutral-400 sm:block">
+                71 Offline-First Tools · Shop OS
               </span>
             </div>
           </Link>
@@ -69,37 +74,35 @@ export function Header({
           <button
             type="button"
             onClick={onOpenSearch}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-indigo-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-500 dark:hover:text-white"
+            className="inline-flex items-center gap-2 rounded-xl border border-neutral-300 bg-neutral-50 px-2.5 py-1.5 text-xs font-medium text-neutral-700 transition hover:border-neutral-950 hover:text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:border-white dark:hover:text-white"
             aria-label="Open global search"
           >
             <Search className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden md:inline">Search 71 tools...</span>
-            <kbd className="hidden rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 shadow-xs sm:inline dark:bg-slate-700 dark:text-slate-300">
+            <kbd className="hidden rounded border border-neutral-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-neutral-600 sm:inline dark:border-neutral-700 dark:bg-black dark:text-neutral-300">
               Ctrl+K
             </kbd>
           </button>
 
           <span
             data-testid="network-status-pill"
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${
-              isOnline
-                ? 'border-emerald-300/70 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
-                : 'border-amber-300/70 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
-            }`}
+            className="inline-flex items-center gap-1.5 rounded-full border border-neutral-300 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
             title={
               isOnline
                 ? 'Connected to internet'
                 : 'Offline mode active — offline-ready tools continue working normally'
             }
           >
+            <span
+              className={`h-2 w-2 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-amber-500'}`}
+              aria-hidden="true"
+            />
             {isOnline ? (
-              <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
+              <Wifi className="h-3 w-3 hidden sm:inline" aria-hidden="true" />
             ) : (
-              <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
+              <WifiOff className="h-3 w-3 hidden sm:inline" aria-hidden="true" />
             )}
-            <span className="hidden sm:inline">
-              {isOnline ? 'Online' : 'Offline'}
-            </span>
+            <span className="hidden sm:inline">{isOnline ? 'Online' : 'Offline'}</span>
           </span>
 
           <button
@@ -108,8 +111,8 @@ export function Header({
             aria-pressed={shopModeEnabled}
             className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
               shopModeEnabled
-                ? 'border-indigo-500 bg-indigo-600 text-white shadow-sm hover:bg-indigo-700'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                ? 'border-neutral-950 bg-neutral-950 text-white hover:bg-neutral-800 dark:border-white dark:bg-white dark:text-black dark:hover:bg-neutral-200'
+                : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800'
             }`}
             title="Toggle Shop Mode F1-F8 Counter Dock"
           >
@@ -119,19 +122,30 @@ export function Header({
 
           <button
             type="button"
+            onClick={onOpenShopSetup}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+            title="Edit Shop Name, Address, Phone & Folder"
+            aria-label="Shop Profile Settings"
+          >
+            <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden lg:inline">Shop Setup</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenAssistant}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
             title="Open Smart Tool Assistant"
             aria-label="Open Smart Tool Assistant"
           >
-            <Bot className="h-3.5 w-3.5 text-indigo-500" aria-hidden="true" />
-            <span className="hidden lg:inline">Assistant</span>
+            <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden xl:inline">Assistant</span>
           </button>
 
           <button
             type="button"
             onClick={cycleTheme}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
             title={`Theme: ${themeLabel} (click to switch)`}
             aria-label={`Switch theme (current: ${themeLabel})`}
           >
@@ -140,7 +154,7 @@ export function Header({
           </button>
 
           {isDesktopApp() ? (
-            <span className="hidden rounded-xl border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 xl:inline dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-300">
+            <span className="hidden rounded-xl border border-neutral-900 bg-neutral-950 px-2.5 py-1 text-[11px] font-semibold text-white xl:inline dark:border-neutral-200 dark:bg-white dark:text-black">
               Desktop App
             </span>
           ) : (
@@ -148,7 +162,7 @@ export function Header({
               href="https://github.com/itnafi1000-del/tech-with-ibrahim-tools/releases/latest"
               target="_blank"
               rel="noreferrer"
-              className="hidden items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 md:inline-flex dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+              className="hidden items-center gap-1.5 rounded-xl bg-neutral-950 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-neutral-800 md:inline-flex dark:bg-white dark:text-black dark:hover:bg-neutral-200"
               title="Download 1-Click Windows Desktop App (.exe)"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -160,13 +174,13 @@ export function Header({
             <button
               type="button"
               onClick={() => void promptInstall()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-950 bg-neutral-950 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-neutral-800 dark:border-white dark:bg-white dark:text-black dark:hover:bg-neutral-200"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Install App</span>
             </button>
           ) : isInstalled && !isDesktopApp() ? (
-            <span className="hidden rounded-xl border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-500 xl:inline dark:border-slate-700 dark:text-slate-400">
+            <span className="hidden rounded-xl border border-neutral-300 px-2 py-1 text-[11px] font-medium text-neutral-500 xl:inline dark:border-neutral-700 dark:text-neutral-400">
               Installed PWA
             </span>
           ) : null}

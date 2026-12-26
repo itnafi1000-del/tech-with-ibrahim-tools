@@ -2,6 +2,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use tauri::{AppHandle, Manager};
@@ -17,6 +19,8 @@ const WALK_IN_ID: &str = "walk_in_general";
 #[serde(rename_all = "camelCase")]
 pub struct ShopConfig {
     pub workspace_path: String,
+    #[serde(default)]
+    pub setup_completed: bool,
     pub updated_at: String,
 }
 
@@ -193,6 +197,8 @@ pub struct CustomerIndexEntry {
     pub updated_at: String,
     pub print_count: usize,
     pub file_count: usize,
+    #[serde(default)]
+    pub total_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -205,6 +211,14 @@ pub struct CustomerRecord {
     pub full_path: String,
     pub mime_type: String,
     pub size_bytes: usize,
+    #[serde(default)]
+    pub sha256: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub notes: String,
     #[serde(default)]
     pub tool_slug: Option<String>,
     #[serde(default)]
@@ -233,6 +247,9 @@ pub struct WorkspaceInfo {
     pub workspace_path: String,
     pub customers_dir: String,
     pub total_customers: usize,
+    pub total_files: usize,
+    pub total_bytes: u64,
+    pub setup_completed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -240,15 +257,60 @@ pub struct WorkspaceInfo {
 pub struct CustomerDetail {
     pub profile: CustomerProfile,
     pub folder_path: String,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalFileHit {
+    pub customer_id: String,
+    pub customer_name: String,
+    pub customer_phone: String,
+    pub folder_name: String,
+    pub record: CustomerRecord,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RescanSummary {
+    pub customers_scanned: usize,
+    pub files_added: usize,
+    pub stale_removed: usize,
+    pub total_files: usize,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnboardingInput {
+    pub shop_name: String,
+    pub owner_name: String,
+    pub address: String,
+    pub phone: String,
+    #[serde(default)]
+    pub bkash: String,
+    #[serde(default)]
+    pub nagad: String,
+    #[serde(default)]
+    pub opening_hours: String,
+    #[serde(default)]
+    pub weekly_off_day: String,
+    #[serde(default)]
+    pub workspace_path: Option<String>,
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let result = hasher.finalize();
+    result.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub fn sanitize_windows_segment(raw: &str, fallback: &str, max_len: usize) -> String {
     let mut cleaned = String::with_capacity(raw.len());
     for ch in raw.chars() {
-        if matches!(
-            ch,
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
-        ) || ch.is_control()
+        if matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+            || ch.is_control()
             || ch.is_whitespace()
         {
             cleaned.push('_');
@@ -266,9 +328,28 @@ pub fn sanitize_windows_segment(raw: &str, fallback: &str, max_len: usize) -> St
     let upper = out.to_ascii_uppercase();
     let is_reserved = matches!(
         upper.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL"
-            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
-            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
     );
     if is_reserved {
         format!("_{out}")
@@ -302,6 +383,32 @@ pub fn normalize_phone(raw: &str) -> String {
     }
 }
 
+fn guess_mime(file_name: &str) -> String {
+    let lower = file_name.to_ascii_lowercase();
+    if lower.ends_with(".pdf") {
+        "application/pdf"
+    } else if lower.ends_with(".html") || lower.ends_with(".htm") {
+        "text/html"
+    } else if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".svg") {
+        "image/svg+xml"
+    } else if lower.ends_with(".docx") {
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    } else if lower.ends_with(".xlsx") {
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    } else if lower.ends_with(".txt") {
+        "text/plain"
+    } else {
+        "application/octet-stream"
+    }
+    .to_string()
+}
+
 pub fn ensure_safe_child_path(base: &Path, candidate: &Path) -> Result<PathBuf, String> {
     if candidate
         .components()
@@ -327,7 +434,10 @@ fn write_json_atomic<T: Serialize>(path: &Path, data: &T) -> Result<(), String> 
     }
     let json = serde_json::to_string_pretty(data)
         .map_err(|e| format!("Failed to serialize JSON: {e}"))?;
-    let tmp = path.with_extension(format!("tmp.{}", Utc::now().timestamp_nanos_opt().unwrap_or(0)));
+    let tmp = path.with_extension(format!(
+        "tmp.{}",
+        Utc::now().timestamp_nanos_opt().unwrap_or(0)
+    ));
     fs::write(&tmp, json).map_err(|e| format!("Failed to write temp file: {e}"))?;
     fs::rename(&tmp, path).map_err(|e| format!("Failed to finalize file write: {e}"))?;
     Ok(())
@@ -356,24 +466,36 @@ fn pointer_file_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(cfg_dir.join(CONFIG_FILE_NAME))
 }
 
-pub fn resolve_workspace_root(app: &AppHandle) -> Result<PathBuf, String> {
-    let pointer = pointer_file_path(app)?;
-    let root = if pointer.exists() {
-        let cfg: Option<ShopConfig> = fs::read_to_string(&pointer)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok());
-        cfg.map(|c| PathBuf::from(c.workspace_path))
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(default_workspace_path)
-    } else {
-        let default_root = default_workspace_path();
-        let cfg = ShopConfig {
-            workspace_path: default_root.to_string_lossy().to_string(),
+fn read_pointer_config(app: &AppHandle) -> ShopConfig {
+    let Ok(pointer) = pointer_file_path(app) else {
+        return ShopConfig {
+            workspace_path: default_workspace_path().to_string_lossy().to_string(),
+            setup_completed: false,
             updated_at: Utc::now().to_rfc3339(),
         };
-        let _ = write_json_atomic(&pointer, &cfg);
-        default_root
     };
+    if pointer.exists() {
+        if let Some(cfg) = fs::read_to_string(&pointer)
+            .ok()
+            .and_then(|s| serde_json::from_str::<ShopConfig>(&s).ok())
+        {
+            if !cfg.workspace_path.is_empty() {
+                return cfg;
+            }
+        }
+    }
+    let default_cfg = ShopConfig {
+        workspace_path: default_workspace_path().to_string_lossy().to_string(),
+        setup_completed: false,
+        updated_at: Utc::now().to_rfc3339(),
+    };
+    let _ = write_json_atomic(&pointer, &default_cfg);
+    default_cfg
+}
+
+pub fn resolve_workspace_root(app: &AppHandle) -> Result<PathBuf, String> {
+    let cfg = read_pointer_config(app);
+    let root = PathBuf::from(&cfg.workspace_path);
     init_workspace_dirs(&root)?;
     Ok(root)
 }
@@ -397,12 +519,37 @@ pub fn init_workspace_dirs(root: &Path) -> Result<(), String> {
     if !cfg_path.exists() {
         let cfg = ShopConfig {
             workspace_path: root.to_string_lossy().to_string(),
+            setup_completed: false,
             updated_at: Utc::now().to_rfc3339(),
         };
         write_json_atomic(&cfg_path, &cfg)?;
     }
 
     Ok(())
+}
+
+fn category_to_subdir(category: &str) -> Result<&'static str, String> {
+    match category {
+        "prints" => Ok("Prints"),
+        "whatsapp" => Ok("WhatsApp"),
+        "exports" => Ok("Exports"),
+        "uploads" => Ok("Uploads"),
+        _ => Err(format!("Invalid record category: {category}")),
+    }
+}
+
+fn recalc_entry_stats(entry: &mut CustomerIndexEntry, records: &[CustomerRecord]) {
+    entry.print_count = records.iter().filter(|r| r.category == "prints").count();
+    entry.file_count = records.len();
+    entry.total_bytes = records.iter().map(|r| r.size_bytes as u64).sum();
+}
+
+fn sort_records(records: &mut [CustomerRecord]) {
+    records.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| b.created_at.cmp(&a.created_at))
+    });
 }
 
 pub fn list_customers_in(root: &Path, query: &str) -> Result<Vec<CustomerIndexEntry>, String> {
@@ -478,7 +625,10 @@ pub fn upsert_customer_in(
         };
         let mut folder_name = folder_base.clone();
         let mut suffix = 2usize;
-        while index.iter().any(|c| c.folder_name.eq_ignore_ascii_case(&folder_name)) {
+        while index
+            .iter()
+            .any(|c| c.folder_name.eq_ignore_ascii_case(&folder_name))
+        {
             folder_name = format!("{folder_base}_{suffix}");
             suffix += 1;
         }
@@ -492,6 +642,7 @@ pub fn upsert_customer_in(
             updated_at: now.clone(),
             print_count: 0,
             file_count: 0,
+            total_bytes: 0,
         };
         index.insert(0, created.clone());
         created
@@ -546,10 +697,13 @@ pub fn get_customer_detail_in(root: &Path, customer_id: &str) -> Result<Customer
         .find(|c| c.id == customer_id)
         .ok_or_else(|| "Customer not found".to_string())?;
     let folder_path = root.join(CUSTOMERS_DIR_NAME).join(&entry.folder_name);
-    let profile: CustomerProfile = read_json_or_default(&folder_path.join("profile.json"));
+    let mut profile: CustomerProfile = read_json_or_default(&folder_path.join("profile.json"));
+    sort_records(&mut profile.records);
+    let total_bytes: u64 = profile.records.iter().map(|r| r.size_bytes as u64).sum();
     Ok(CustomerDetail {
         profile,
         folder_path: folder_path.to_string_lossy().to_string(),
+        total_bytes,
     })
 }
 
@@ -566,13 +720,7 @@ pub fn save_customer_record_in(
     summary: Option<String>,
 ) -> Result<CustomerRecord, String> {
     init_workspace_dirs(root)?;
-    let sub_dir = match category {
-        "prints" => "Prints",
-        "whatsapp" => "WhatsApp",
-        "exports" => "Exports",
-        "uploads" => "Uploads",
-        _ => return Err(format!("Invalid record category: {category}")),
-    };
+    let sub_dir = category_to_subdir(category)?;
 
     let target_entry = match customer_id {
         Some(id) if !id.trim().is_empty() => {
@@ -589,6 +737,20 @@ pub fn save_customer_record_in(
     let folder_path = root.join(CUSTOMERS_DIR_NAME).join(&target_entry.folder_name);
     let dest_dir = folder_path.join(sub_dir);
     fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed to create target folder: {e}"))?;
+
+    let digest = sha256_hex(bytes);
+    let profile_path = folder_path.join("profile.json");
+    let mut profile: CustomerProfile = read_json_or_default(&profile_path);
+
+    // SHA-256 deduplication inside same customer & category
+    if let Some(existing) = profile.records.iter().find(|r| {
+        r.category == category
+            && !r.sha256.is_empty()
+            && r.sha256 == digest
+            && Path::new(&r.full_path).exists()
+    }) {
+        return Ok(existing.clone());
+    }
 
     let safe_file = sanitize_windows_segment(file_name, "file.bin", 120);
     let stamped_name = format!(
@@ -608,28 +770,384 @@ pub fn save_customer_record_in(
         full_path: full_path.to_string_lossy().to_string(),
         mime_type: mime_type.to_string(),
         size_bytes: bytes.len(),
+        sha256: digest,
+        tags: Vec::new(),
+        pinned: false,
+        notes: String::new(),
         tool_slug,
         paper_size,
         summary,
         created_at: now.clone(),
     };
 
-    let profile_path = folder_path.join("profile.json");
-    let mut profile: CustomerProfile = read_json_or_default(&profile_path);
     profile.records.insert(0, record.clone());
+    sort_records(&mut profile.records);
     profile.updated_at = now.clone();
     write_json_atomic(&profile_path, &profile)?;
 
     let index_path = root.join(CUSTOMERS_INDEX_FILE);
     let mut index: Vec<CustomerIndexEntry> = read_json_or_default(&index_path);
     if let Some(entry) = index.iter_mut().find(|c| c.id == target_entry.id) {
-        entry.print_count = profile.records.iter().filter(|r| r.category == "prints").count();
-        entry.file_count = profile.records.len();
+        recalc_entry_stats(entry, &profile.records);
         entry.updated_at = now;
         write_json_atomic(&index_path, &index)?;
     }
 
     Ok(record)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn update_customer_record_in(
+    root: &Path,
+    customer_id: &str,
+    record_id: &str,
+    new_file_name: Option<String>,
+    tags: Option<Vec<String>>,
+    pinned: Option<bool>,
+    notes: Option<String>,
+) -> Result<CustomerRecord, String> {
+    init_workspace_dirs(root)?;
+    let index_path = root.join(CUSTOMERS_INDEX_FILE);
+    let index: Vec<CustomerIndexEntry> = read_json_or_default(&index_path);
+    let entry = index
+        .iter()
+        .find(|c| c.id == customer_id)
+        .ok_or_else(|| "Customer not found".to_string())?;
+    let folder_path = root.join(CUSTOMERS_DIR_NAME).join(&entry.folder_name);
+    let profile_path = folder_path.join("profile.json");
+    let mut profile: CustomerProfile = read_json_or_default(&profile_path);
+
+    let rec = profile
+        .records
+        .iter_mut()
+        .find(|r| r.id == record_id)
+        .ok_or_else(|| "File record not found".to_string())?;
+
+    if let Some(raw_name) = new_file_name {
+        let trimmed = raw_name.trim();
+        if !trimmed.is_empty() && trimmed != rec.file_name {
+            let old_path = PathBuf::from(&rec.full_path);
+            let orig_ext = old_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| format!(".{e}"))
+                .unwrap_or_default();
+            let mut safe = sanitize_windows_segment(trimmed, "file", 120);
+            if !orig_ext.is_empty()
+                && !safe
+                    .to_ascii_lowercase()
+                    .ends_with(&orig_ext.to_ascii_lowercase())
+            {
+                safe.push_str(&orig_ext);
+            }
+            let sub_dir = category_to_subdir(&rec.category)?;
+            let new_path = folder_path.join(sub_dir).join(&safe);
+            if old_path.exists() {
+                let safe_old = ensure_safe_child_path(&folder_path, &old_path)?;
+                fs::rename(&safe_old, &new_path)
+                    .map_err(|e| format!("Failed to rename file: {e}"))?;
+            }
+            rec.file_name = safe.clone();
+            rec.relative_path = format!("{sub_dir}\\{safe}");
+            rec.full_path = new_path.to_string_lossy().to_string();
+        }
+    }
+
+    if let Some(t) = tags {
+        rec.tags = t
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    if let Some(p) = pinned {
+        rec.pinned = p;
+    }
+    if let Some(n) = notes {
+        rec.notes = n.trim().to_string();
+    }
+
+    let updated = rec.clone();
+    sort_records(&mut profile.records);
+    profile.updated_at = Utc::now().to_rfc3339();
+    write_json_atomic(&profile_path, &profile)?;
+    Ok(updated)
+}
+
+pub fn delete_customer_record_in(
+    root: &Path,
+    customer_id: &str,
+    record_id: &str,
+) -> Result<(), String> {
+    init_workspace_dirs(root)?;
+    let index_path = root.join(CUSTOMERS_INDEX_FILE);
+    let mut index: Vec<CustomerIndexEntry> = read_json_or_default(&index_path);
+    let entry_pos = index
+        .iter()
+        .position(|c| c.id == customer_id)
+        .ok_or_else(|| "Customer not found".to_string())?;
+    let folder_path = root
+        .join(CUSTOMERS_DIR_NAME)
+        .join(&index[entry_pos].folder_name);
+    let profile_path = folder_path.join("profile.json");
+    let mut profile: CustomerProfile = read_json_or_default(&profile_path);
+
+    if let Some(pos) = profile.records.iter().position(|r| r.id == record_id) {
+        let removed = profile.records.remove(pos);
+        let p = Path::new(&removed.full_path);
+        if p.exists() {
+            let safe = ensure_safe_child_path(&folder_path, p)?;
+            fs::remove_file(safe).map_err(|e| format!("Failed to delete file: {e}"))?;
+        }
+        profile.updated_at = Utc::now().to_rfc3339();
+        write_json_atomic(&profile_path, &profile)?;
+        recalc_entry_stats(&mut index[entry_pos], &profile.records);
+        index[entry_pos].updated_at = profile.updated_at.clone();
+        write_json_atomic(&index_path, &index)?;
+    }
+    Ok(())
+}
+
+pub fn move_customer_record_in(
+    root: &Path,
+    from_customer_id: &str,
+    to_customer_id: &str,
+    record_id: &str,
+) -> Result<CustomerRecord, String> {
+    if from_customer_id == to_customer_id {
+        return Err("Source and destination customers must differ".to_string());
+    }
+    init_workspace_dirs(root)?;
+    let index_path = root.join(CUSTOMERS_INDEX_FILE);
+    let mut index: Vec<CustomerIndexEntry> = read_json_or_default(&index_path);
+    let from_pos = index
+        .iter()
+        .position(|c| c.id == from_customer_id)
+        .ok_or_else(|| "Source customer not found".to_string())?;
+    let to_pos = index
+        .iter()
+        .position(|c| c.id == to_customer_id)
+        .ok_or_else(|| "Destination customer not found".to_string())?;
+
+    let from_folder = root
+        .join(CUSTOMERS_DIR_NAME)
+        .join(&index[from_pos].folder_name);
+    let to_folder = root
+        .join(CUSTOMERS_DIR_NAME)
+        .join(&index[to_pos].folder_name);
+
+    let from_profile_path = from_folder.join("profile.json");
+    let to_profile_path = to_folder.join("profile.json");
+    let mut from_profile: CustomerProfile = read_json_or_default(&from_profile_path);
+    let mut to_profile: CustomerProfile = read_json_or_default(&to_profile_path);
+
+    let rec_pos = from_profile
+        .records
+        .iter()
+        .position(|r| r.id == record_id)
+        .ok_or_else(|| "Record not found in source customer".to_string())?;
+    let mut rec = from_profile.records.remove(rec_pos);
+
+    let sub_dir = category_to_subdir(&rec.category)?;
+    let dest_dir = to_folder.join(sub_dir);
+    fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed to create destination folder: {e}"))?;
+    let dest_path = dest_dir.join(&rec.file_name);
+
+    let src_path = PathBuf::from(&rec.full_path);
+    if src_path.exists() {
+        let safe_src = ensure_safe_child_path(&from_folder, &src_path)?;
+        if fs::rename(&safe_src, &dest_path).is_err() {
+            fs::copy(&safe_src, &dest_path)
+                .map_err(|e| format!("Failed to move file: {e}"))?;
+            let _ = fs::remove_file(&safe_src);
+        }
+    }
+
+    rec.full_path = dest_path.to_string_lossy().to_string();
+    rec.relative_path = format!("{sub_dir}\\{}", rec.file_name);
+    let moved = rec.clone();
+
+    to_profile.records.insert(0, rec);
+    sort_records(&mut to_profile.records);
+
+    let now = Utc::now().to_rfc3339();
+    from_profile.updated_at = now.clone();
+    to_profile.updated_at = now.clone();
+    write_json_atomic(&from_profile_path, &from_profile)?;
+    write_json_atomic(&to_profile_path, &to_profile)?;
+
+    recalc_entry_stats(&mut index[from_pos], &from_profile.records);
+    index[from_pos].updated_at = now.clone();
+    recalc_entry_stats(&mut index[to_pos], &to_profile.records);
+    index[to_pos].updated_at = now;
+    write_json_atomic(&index_path, &index)?;
+
+    Ok(moved)
+}
+
+pub fn merge_customers_in(
+    root: &Path,
+    source_id: &str,
+    target_id: &str,
+) -> Result<CustomerIndexEntry, String> {
+    if source_id == target_id {
+        return Err("Cannot merge a customer into itself".to_string());
+    }
+    let detail = get_customer_detail_in(root, source_id)?;
+    let rec_ids: Vec<String> = detail.profile.records.into_iter().map(|r| r.id).collect();
+    for rid in rec_ids {
+        let _ = move_customer_record_in(root, source_id, target_id, &rid);
+    }
+    delete_customer_in(root, source_id)?;
+    let index: Vec<CustomerIndexEntry> = read_json_or_default(&root.join(CUSTOMERS_INDEX_FILE));
+    index
+        .into_iter()
+        .find(|c| c.id == target_id)
+        .ok_or_else(|| "Target customer not found".to_string())
+}
+
+pub fn rescan_shop_workspace_in(root: &Path) -> Result<RescanSummary, String> {
+    init_workspace_dirs(root)?;
+    let index_path = root.join(CUSTOMERS_INDEX_FILE);
+    let mut index: Vec<CustomerIndexEntry> = read_json_or_default(&index_path);
+    let mut files_added = 0usize;
+    let mut stale_removed = 0usize;
+    let mut total_files = 0usize;
+    let mut total_bytes = 0u64;
+
+    for entry in index.iter_mut() {
+        let folder = root.join(CUSTOMERS_DIR_NAME).join(&entry.folder_name);
+        if !folder.exists() {
+            continue;
+        }
+        let profile_path = folder.join("profile.json");
+        let mut profile: CustomerProfile = read_json_or_default(&profile_path);
+
+        let before = profile.records.len();
+        profile.records.retain(|r| Path::new(&r.full_path).exists());
+        stale_removed += before.saturating_sub(profile.records.len());
+
+        let mut known_paths: HashSet<String> = profile
+            .records
+            .iter()
+            .map(|r| r.full_path.to_lowercase())
+            .collect();
+
+        for (cat, sub) in [
+            ("prints", "Prints"),
+            ("whatsapp", "WhatsApp"),
+            ("exports", "Exports"),
+            ("uploads", "Uploads"),
+        ] {
+            let sub_path = folder.join(sub);
+            if !sub_path.exists() {
+                continue;
+            }
+            if let Ok(read_dir) = fs::read_dir(&sub_path) {
+                for item in read_dir.flatten() {
+                    let p = item.path();
+                    if !p.is_file() {
+                        continue;
+                    }
+                    let full_str = p.to_string_lossy().to_string();
+                    if known_paths.contains(&full_str.to_lowercase()) {
+                        continue;
+                    }
+                    let file_name = item.file_name().to_string_lossy().to_string();
+                    let bytes = fs::read(&p).unwrap_or_default();
+                    let rec = CustomerRecord {
+                        id: format!("rec_{}", Utc::now().timestamp_nanos_opt().unwrap_or(0)),
+                        category: cat.to_string(),
+                        file_name: file_name.clone(),
+                        relative_path: format!("{sub}\\{file_name}"),
+                        full_path: full_str.clone(),
+                        mime_type: guess_mime(&file_name),
+                        size_bytes: bytes.len(),
+                        sha256: sha256_hex(&bytes),
+                        tags: Vec::new(),
+                        pinned: false,
+                        notes: "Discovered by folder sync".to_string(),
+                        tool_slug: None,
+                        paper_size: None,
+                        summary: Some("Imported from disk".to_string()),
+                        created_at: Utc::now().to_rfc3339(),
+                    };
+                    known_paths.insert(full_str.to_lowercase());
+                    profile.records.push(rec);
+                    files_added += 1;
+                }
+            }
+        }
+
+        sort_records(&mut profile.records);
+        recalc_entry_stats(entry, &profile.records);
+        total_files += entry.file_count;
+        total_bytes += entry.total_bytes;
+        profile.updated_at = Utc::now().to_rfc3339();
+        let _ = write_json_atomic(&profile_path, &profile);
+    }
+
+    write_json_atomic(&index_path, &index)?;
+    Ok(RescanSummary {
+        customers_scanned: index.len(),
+        files_added,
+        stale_removed,
+        total_files,
+        total_bytes,
+    })
+}
+
+pub fn search_all_customer_files_in(root: &Path, query: &str) -> Result<Vec<GlobalFileHit>, String> {
+    init_workspace_dirs(root)?;
+    let q = query.trim().to_lowercase();
+    let index: Vec<CustomerIndexEntry> = read_json_or_default(&root.join(CUSTOMERS_INDEX_FILE));
+    let mut hits: Vec<GlobalFileHit> = Vec::new();
+
+    for entry in index {
+        let folder = root.join(CUSTOMERS_DIR_NAME).join(&entry.folder_name);
+        let profile: CustomerProfile = read_json_or_default(&folder.join("profile.json"));
+        for rec in profile.records {
+            let matches = if q.is_empty() {
+                true
+            } else {
+                rec.file_name.to_lowercase().contains(&q)
+                    || entry.name.to_lowercase().contains(&q)
+                    || entry.phone.to_lowercase().contains(&q)
+                    || rec.tags.iter().any(|t| t.to_lowercase().contains(&q))
+                    || rec
+                        .tool_slug
+                        .as_deref()
+                        .unwrap_or("")
+                        .to_lowercase()
+                        .contains(&q)
+                    || rec
+                        .summary
+                        .as_deref()
+                        .unwrap_or("")
+                        .to_lowercase()
+                        .contains(&q)
+                    || rec.notes.to_lowercase().contains(&q)
+            };
+            if matches {
+                hits.push(GlobalFileHit {
+                    customer_id: entry.id.clone(),
+                    customer_name: entry.name.clone(),
+                    customer_phone: entry.phone.clone(),
+                    folder_name: entry.folder_name.clone(),
+                    record: rec,
+                });
+            }
+        }
+    }
+
+    hits.sort_by(|a, b| {
+        b.record
+            .pinned
+            .cmp(&a.record.pinned)
+            .then_with(|| b.record.created_at.cmp(&a.record.created_at))
+    });
+    hits.truncate(200);
+    Ok(hits)
 }
 
 pub fn delete_customer_in(root: &Path, customer_id: &str) -> Result<(), String> {
@@ -641,7 +1159,8 @@ pub fn delete_customer_in(root: &Path, customer_id: &str) -> Result<(), String> 
         let folder = root.join(CUSTOMERS_DIR_NAME).join(&removed.folder_name);
         if folder.exists() {
             let safe = ensure_safe_child_path(&root.join(CUSTOMERS_DIR_NAME), &folder)?;
-            fs::remove_dir_all(safe).map_err(|e| format!("Failed to delete customer folder: {e}"))?;
+            fs::remove_dir_all(safe)
+                .map_err(|e| format!("Failed to delete customer folder: {e}"))?;
         }
         write_json_atomic(&index_path, &index)?;
     }
@@ -652,12 +1171,18 @@ pub fn delete_customer_in(root: &Path, customer_id: &str) -> Result<(), String> 
 
 #[tauri::command]
 pub fn get_shop_workspace(app: AppHandle) -> Result<WorkspaceInfo, String> {
+    let ptr = read_pointer_config(&app);
     let root = resolve_workspace_root(&app)?;
     let customers = list_customers_in(&root, "")?;
+    let total_files: usize = customers.iter().map(|c| c.file_count).sum();
+    let total_bytes: u64 = customers.iter().map(|c| c.total_bytes).sum();
     Ok(WorkspaceInfo {
         workspace_path: root.to_string_lossy().to_string(),
         customers_dir: root.join(CUSTOMERS_DIR_NAME).to_string_lossy().to_string(),
         total_customers: customers.len(),
+        total_files,
+        total_bytes,
+        setup_completed: ptr.setup_completed,
     })
 }
 
@@ -668,9 +1193,11 @@ pub fn set_shop_workspace(app: AppHandle, path: String) -> Result<WorkspaceInfo,
         return Err("Workspace path cannot be empty".to_string());
     }
     init_workspace_dirs(&new_root)?;
+    let prev = read_pointer_config(&app);
     let pointer = pointer_file_path(&app)?;
     let cfg = ShopConfig {
         workspace_path: new_root.to_string_lossy().to_string(),
+        setup_completed: prev.setup_completed,
         updated_at: Utc::now().to_rfc3339(),
     };
     write_json_atomic(&pointer, &cfg)?;
@@ -679,11 +1206,74 @@ pub fn set_shop_workspace(app: AppHandle, path: String) -> Result<WorkspaceInfo,
         workspace_path: new_root.to_string_lossy().to_string(),
         customers_dir: new_root.join(CUSTOMERS_DIR_NAME).to_string_lossy().to_string(),
         total_customers: customers.len(),
+        total_files: customers.iter().map(|c| c.file_count).sum(),
+        total_bytes: customers.iter().map(|c| c.total_bytes).sum(),
+        setup_completed: cfg.setup_completed,
     })
 }
 
 #[tauri::command]
-pub fn list_customers(app: AppHandle, query: Option<String>) -> Result<Vec<CustomerIndexEntry>, String> {
+pub fn complete_shop_onboarding(
+    app: AppHandle,
+    input: OnboardingInput,
+) -> Result<WorkspaceInfo, String> {
+    let mut root = resolve_workspace_root(&app)?;
+    if let Some(ref custom_path) = input.workspace_path {
+        let trimmed = custom_path.trim();
+        if !trimmed.is_empty() {
+            root = PathBuf::from(trimmed);
+        }
+    }
+    init_workspace_dirs(&root)?;
+
+    let ctx_path = root.join(CONTEXT_FILE_NAME);
+    let mut ctx: ShopContext = if ctx_path.exists() {
+        fs::read_to_string(&ctx_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<ShopContext>(&s).ok())
+            .unwrap_or_default()
+    } else {
+        ShopContext::default()
+    };
+
+    ctx.shop_name = input.shop_name.trim().to_string();
+    ctx.owner_name = input.owner_name.trim().to_string();
+    ctx.address = input.address.trim().to_string();
+    ctx.phone = input.phone.trim().to_string();
+    ctx.payment_numbers.bkash = input.bkash.trim().to_string();
+    ctx.payment_numbers.nagad = input.nagad.trim().to_string();
+    if !input.opening_hours.trim().is_empty() {
+        ctx.opening_hours = input.opening_hours.trim().to_string();
+    }
+    if !input.weekly_off_day.trim().is_empty() {
+        ctx.weekly_off_day = input.weekly_off_day.trim().to_string();
+    }
+    write_json_atomic(&ctx_path, &ctx)?;
+
+    let cfg = ShopConfig {
+        workspace_path: root.to_string_lossy().to_string(),
+        setup_completed: true,
+        updated_at: Utc::now().to_rfc3339(),
+    };
+    write_json_atomic(&pointer_file_path(&app)?, &cfg)?;
+    write_json_atomic(&root.join(CONFIG_FILE_NAME), &cfg)?;
+
+    let customers = list_customers_in(&root, "")?;
+    Ok(WorkspaceInfo {
+        workspace_path: root.to_string_lossy().to_string(),
+        customers_dir: root.join(CUSTOMERS_DIR_NAME).to_string_lossy().to_string(),
+        total_customers: customers.len(),
+        total_files: customers.iter().map(|c| c.file_count).sum(),
+        total_bytes: customers.iter().map(|c| c.total_bytes).sum(),
+        setup_completed: true,
+    })
+}
+
+#[tauri::command]
+pub fn list_customers(
+    app: AppHandle,
+    query: Option<String>,
+) -> Result<Vec<CustomerIndexEntry>, String> {
     let root = resolve_workspace_root(&app)?;
     list_customers_in(&root, query.as_deref().unwrap_or(""))
 }
@@ -770,6 +1360,75 @@ pub fn save_customer_file(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn update_customer_record(
+    app: AppHandle,
+    customer_id: String,
+    record_id: String,
+    new_file_name: Option<String>,
+    tags: Option<Vec<String>>,
+    pinned: Option<bool>,
+    notes: Option<String>,
+) -> Result<CustomerRecord, String> {
+    let root = resolve_workspace_root(&app)?;
+    update_customer_record_in(
+        &root,
+        &customer_id,
+        &record_id,
+        new_file_name,
+        tags,
+        pinned,
+        notes,
+    )
+}
+
+#[tauri::command]
+pub fn delete_customer_record(
+    app: AppHandle,
+    customer_id: String,
+    record_id: String,
+) -> Result<(), String> {
+    let root = resolve_workspace_root(&app)?;
+    delete_customer_record_in(&root, &customer_id, &record_id)
+}
+
+#[tauri::command]
+pub fn move_customer_record(
+    app: AppHandle,
+    from_customer_id: String,
+    to_customer_id: String,
+    record_id: String,
+) -> Result<CustomerRecord, String> {
+    let root = resolve_workspace_root(&app)?;
+    move_customer_record_in(&root, &from_customer_id, &to_customer_id, &record_id)
+}
+
+#[tauri::command]
+pub fn merge_customers(
+    app: AppHandle,
+    source_id: String,
+    target_id: String,
+) -> Result<CustomerIndexEntry, String> {
+    let root = resolve_workspace_root(&app)?;
+    merge_customers_in(&root, &source_id, &target_id)
+}
+
+#[tauri::command]
+pub fn rescan_shop_workspace(app: AppHandle) -> Result<RescanSummary, String> {
+    let root = resolve_workspace_root(&app)?;
+    rescan_shop_workspace_in(&root)
+}
+
+#[tauri::command]
+pub fn search_all_customer_files(
+    app: AppHandle,
+    query: Option<String>,
+) -> Result<Vec<GlobalFileHit>, String> {
+    let root = resolve_workspace_root(&app)?;
+    search_all_customer_files_in(&root, query.as_deref().unwrap_or(""))
+}
+
+#[tauri::command]
 pub fn read_customer_file_text(app: AppHandle, full_path: String) -> Result<String, String> {
     let root = resolve_workspace_root(&app)?;
     let safe = ensure_safe_child_path(&root, Path::new(&full_path))?;
@@ -820,7 +1479,8 @@ pub fn get_shop_context(app: AppHandle) -> Result<ShopContext, String> {
         write_json_atomic(&path, &def)?;
         return Ok(def);
     }
-    let raw = fs::read_to_string(&path).map_err(|e| format!("Failed to read shop context: {e}"))?;
+    let raw =
+        fs::read_to_string(&path).map_err(|e| format!("Failed to read shop context: {e}"))?;
     serde_json::from_str::<ShopContext>(&raw)
         .map_err(|e| format!("Invalid shop context JSON: {e}"))
 }
@@ -851,9 +1511,15 @@ mod tests {
 
     #[test]
     fn sanitizes_windows_folder_names_and_reserved() {
-        assert_eq!(sanitize_windows_segment("Rahim Uddin: VIP?", "Cust", 40), "Rahim_Uddin__VIP");
+        assert_eq!(
+            sanitize_windows_segment("Rahim Uddin: VIP?", "Cust", 40),
+            "Rahim_Uddin__VIP"
+        );
         assert_eq!(sanitize_windows_segment("CON", "Cust", 40), "_CON");
-        assert_eq!(sanitize_windows_segment("   ... ", "Customer", 40), "Customer");
+        assert_eq!(
+            sanitize_windows_segment("   ... ", "Customer", 40),
+            "Customer"
+        );
     }
 
     #[test]
@@ -864,48 +1530,100 @@ mod tests {
     }
 
     #[test]
-    fn creates_workspace_customer_and_archives_print() {
+    fn deduplicates_renames_tags_pins_moves_and_rescans_files() {
         let dir = tempdir().unwrap();
         let root = dir.path().join("Shop");
         init_workspace_dirs(&root).unwrap();
-        assert!(root.join(CUSTOMERS_DIR_NAME).exists());
-        assert!(root.join(CONTEXT_FILE_NAME).exists());
 
-        let cust = upsert_customer_in(
+        let c1 = upsert_customer_in(
             &root,
             None,
             "Karim Ahmed".to_string(),
             "+8801711223344".to_string(),
-            "Regular studio customer".to_string(),
+            "VIP".to_string(),
         )
         .unwrap();
-        assert_eq!(cust.phone, "01711223344");
-        assert_eq!(cust.folder_name, "Karim_Ahmed_01711223344");
-
-        let by_digits = list_customers_in(&root, "3344").unwrap();
-        assert_eq!(by_digits.len(), 1);
-        assert_eq!(by_digits[0].id, cust.id);
-
-        let rec = save_customer_record_in(
+        let c2 = upsert_customer_in(
             &root,
-            Some(cust.id.clone()),
-            "prints",
-            "photo-print-sheet_4R.html",
-            b"<html><body>Print</body></html>",
-            "text/html",
-            Some("photo-print-sheet".to_string()),
-            Some("4R".to_string()),
-            Some("4 Passport + 4 Stamp".to_string()),
+            None,
+            "Nusrat Jahan".to_string(),
+            "01855667788".to_string(),
+            String::new(),
         )
         .unwrap();
-        assert!(Path::new(&rec.full_path).exists());
 
-        let detail = get_customer_detail_in(&root, &cust.id).unwrap();
-        assert_eq!(detail.profile.records.len(), 1);
-        assert_eq!(detail.profile.records[0].category, "prints");
+        let data = b"<html><body>NID Print Sheet</body></html>";
+        let r1 = save_customer_record_in(
+            &root,
+            Some(c1.id.clone()),
+            "prints",
+            "nid.html",
+            data,
+            "text/html",
+            Some("id-print-studio".to_string()),
+            Some("A4".to_string()),
+            Some("Front & Back".to_string()),
+        )
+        .unwrap();
+        // Identical SHA-256 must deduplicate
+        let r2 = save_customer_record_in(
+            &root,
+            Some(c1.id.clone()),
+            "prints",
+            "nid-copy.html",
+            data,
+            "text/html",
+            Some("id-print-studio".to_string()),
+            Some("A4".to_string()),
+            Some("Duplicate".to_string()),
+        )
+        .unwrap();
+        assert_eq!(r1.id, r2.id);
 
+        // Rename, tag, pin
+        let updated = update_customer_record_in(
+            &root,
+            &c1.id,
+            &r1.id,
+            Some("karim_nid_final".to_string()),
+            Some(vec!["NID".to_string(), "Urgent".to_string()]),
+            Some(true),
+            Some("Printed 2 copies".to_string()),
+        )
+        .unwrap();
+        assert_eq!(updated.file_name, "karim_nid_final.html");
+        assert!(updated.pinned);
+        assert_eq!(updated.tags, vec!["NID", "Urgent"]);
+
+        // Global search finds by tag
+        let hits = search_all_customer_files_in(&root, "urgent").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].customer_id, c1.id);
+
+        // Move file from c1 to c2
+        let moved = move_customer_record_in(&root, &c1.id, &c2.id, &r1.id).unwrap();
+        assert!(Path::new(&moved.full_path).exists());
+        assert_eq!(get_customer_detail_in(&root, &c1.id).unwrap().profile.records.len(), 0);
+        assert_eq!(get_customer_detail_in(&root, &c2.id).unwrap().profile.records.len(), 1);
+
+        // Drop a manual file directly in c2/Uploads and run self-healing rescan
+        let manual_file = root
+            .join(CUSTOMERS_DIR_NAME)
+            .join(&c2.folder_name)
+            .join("Uploads")
+            .join("passport_scan.jpg");
+        fs::write(&manual_file, b"fakejpg").unwrap();
+        let summary = rescan_shop_workspace_in(&root).unwrap();
+        assert_eq!(summary.files_added, 1);
+        assert_eq!(summary.total_files, 2);
+
+        // Path traversal guard
         let outside = dir.path().join("secret.txt");
         fs::write(&outside, "nope").unwrap();
         assert!(ensure_safe_child_path(&root, &outside).is_err());
+
+        // Delete record removes file on disk
+        delete_customer_record_in(&root, &c2.id, &r1.id).unwrap();
+        assert!(!Path::new(&moved.full_path).exists());
     }
 }
