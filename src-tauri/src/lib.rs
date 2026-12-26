@@ -1,6 +1,9 @@
+pub mod security;
 pub mod shop_fs;
+pub mod updater;
 pub mod whatsapp_supervisor;
 
+use security::VaultState;
 use tauri::{Manager, RunEvent};
 use whatsapp_supervisor::BridgeProcessState;
 
@@ -11,6 +14,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .manage(BridgeProcessState::default())
+        .manage(VaultState::default())
         .invoke_handler(tauri::generate_handler![
             shop_fs::get_shop_workspace,
             shop_fs::set_shop_workspace,
@@ -33,6 +37,22 @@ pub fn run() {
             shop_fs::get_shop_context,
             shop_fs::save_shop_context,
             shop_fs::send_desktop_notification,
+            security::get_security_status,
+            security::get_vault_secrets_masked,
+            security::get_vault_secrets_for_edit,
+            security::save_vault_secrets,
+            security::set_vault_pin,
+            security::unlock_vault,
+            security::lock_vault,
+            security::remove_vault_pin,
+            security::encrypt_customer_file,
+            security::decrypt_customer_file_base64,
+            security::decrypt_customer_file_to_disk,
+            security::ai_copilot_chat,
+            updater::check_app_update,
+            updater::download_and_install_update,
+            updater::check_node_runtime,
+            updater::download_portable_node_runtime,
             whatsapp_supervisor::whatsapp_start,
             whatsapp_supervisor::whatsapp_stop,
             whatsapp_supervisor::whatsapp_logout,
@@ -43,6 +63,14 @@ pub fn run() {
             whatsapp_supervisor::whatsapp_dismiss_print_job,
             whatsapp_supervisor::whatsapp_send_message,
             whatsapp_supervisor::whatsapp_test_ai,
+            whatsapp_supervisor::whatsapp_cloud_api_test,
+            whatsapp_supervisor::whatsapp_cloud_api_send,
+            whatsapp_supervisor::whatsapp_gateway_send,
+            whatsapp_supervisor::whatsapp_webhook_test,
+            whatsapp_supervisor::whatsapp_get_suggestions,
+            whatsapp_supervisor::whatsapp_accept_download,
+            whatsapp_supervisor::whatsapp_reject_download,
+            whatsapp_supervisor::whatsapp_update_download_policy,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Tech With Ibrahim Tools desktop app");

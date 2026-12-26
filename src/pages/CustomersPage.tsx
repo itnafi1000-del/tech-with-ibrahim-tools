@@ -6,6 +6,7 @@ import {
   FileText,
   FolderCog,
   FolderOpen,
+  Lock,
   MessageCircle,
   Pin,
   Plus,
@@ -14,6 +15,7 @@ import {
   Search,
   Tag,
   Trash2,
+  Unlock,
   Upload,
   UserCheck,
   Users,
@@ -23,6 +25,8 @@ import { useCustomer } from '../context/CustomerContext';
 import {
   desktopDeleteCustomer,
   desktopDeleteCustomerRecord,
+  desktopDecryptCustomerFileToDisk,
+  desktopEncryptCustomerFile,
   desktopGetCustomerDetail,
   desktopMergeCustomers,
   desktopMoveCustomerRecord,
@@ -254,6 +258,27 @@ export function CustomersPage() {
     await refreshCustomers();
     await reloadDetail(detail.profile.id);
     flash('File deleted.');
+  };
+
+  const handleToggleEncryptRecord = async (rec: CustomerRecord) => {
+    if (!detail || !isDesktopApp()) return;
+    const isEncrypted = rec.fileName.toLowerCase().endsWith('.twienc');
+    setBusy(true);
+    try {
+      if (isEncrypted) {
+        await desktopDecryptCustomerFileToDisk(rec.fullPath);
+        flash(`Decrypted "${rec.fileName}" back to normal file.`);
+      } else {
+        await desktopEncryptCustomerFile(rec.fullPath);
+        flash(`Encrypted "${rec.fileName}" with AES-256-GCM (.twienc).`);
+      }
+      await refreshCustomers();
+      await reloadDetail(detail.profile.id);
+    } catch (err) {
+      flash(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleMerge = async () => {
@@ -802,6 +827,28 @@ export function CustomersPage() {
                               title="Move to another customer"
                             >
                               <ArrowRightLeft className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+                          {isDesktopApp() ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleEncryptRecord(rec)}
+                              className={`rounded-lg border p-1.5 ${
+                                rec.fileName.toLowerCase().endsWith('.twienc')
+                                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                                  : 'border-neutral-300 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800'
+                              }`}
+                              title={
+                                rec.fileName.toLowerCase().endsWith('.twienc')
+                                  ? 'Decrypt AES-256 file'
+                                  : 'Encrypt file with AES-256-GCM'
+                              }
+                            >
+                              {rec.fileName.toLowerCase().endsWith('.twienc') ? (
+                                <Unlock className="h-3.5 w-3.5" />
+                              ) : (
+                                <Lock className="h-3.5 w-3.5" />
+                              )}
                             </button>
                           ) : null}
                           <button

@@ -1,5 +1,7 @@
 export type ReplyMode = 'off' | 'draft' | 'auto';
-export type AiProvider = 'local' | 'gemini' | 'openai' | 'ollama';
+export type AiProvider = 'local' | 'gemini' | 'openai' | 'anthropic' | 'openrouter' | 'ollama';
+export type DownloadPolicy = 'auto' | 'ask_always' | 'ask_above_mb';
+export type MessageChannel = 'baileys' | 'meta_cloud' | 'custom_gateway';
 
 export interface ShopServiceItem {
   id: string;
@@ -32,6 +34,24 @@ export interface ShopContext {
   autoReplyOnAccept?: boolean;
 }
 
+export interface VaultBridgeConfig {
+  geminiApiKey?: string;
+  openaiApiKey?: string;
+  anthropicApiKey?: string;
+  openrouterApiKey?: string;
+  ollamaUrl?: string;
+  metaPhoneNumberId?: string;
+  metaWabaId?: string;
+  metaAccessToken?: string;
+  metaWebhookVerifyToken?: string;
+  metaApiVersion?: string;
+  webhookUrl?: string;
+  webhookSecret?: string;
+  customGatewayUrl?: string;
+  customGatewayAuthHeader?: string;
+  customGatewayToken?: string;
+}
+
 export type PrintJobKind =
   | 'document_print'
   | 'passport_photo'
@@ -41,12 +61,12 @@ export type PrintJobKind =
 
 export interface ParsedPrintOrder {
   jobKind: PrintJobKind;
-  pageRange: string; // e.g. "2-5", "1,3,5", "all"
-  pages: number[]; // resolved 1-based page list when pageCount is known
+  pageRange: string;
+  pages: number[];
   copies: number;
   colorMode: 'bw' | 'color';
   paperSize: 'A4' | '4R' | '5R';
-  confidence: number; // 0..1
+  confidence: number;
   summary: string;
   estimatedCostBdt: number | null;
   rawText: string;
@@ -59,12 +79,14 @@ export interface BridgeMessage {
   direction: 'in' | 'out';
   text: string;
   timestamp: string;
+  channel?: MessageChannel;
   filePath?: string;
   fileName?: string;
   mimeType?: string;
   pageCount?: number;
   aiDraftReply?: string;
   aiReplied?: boolean;
+  smartSuggestions?: string[];
   printJobId?: string;
 }
 
@@ -80,6 +102,19 @@ export interface BridgeFileRecord {
   pageCount?: number;
   caption?: string;
   receivedAt: string;
+}
+
+export interface PendingDownloadRecord {
+  id: string;
+  customerId: string;
+  customerPhone: string;
+  customerName: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  caption?: string;
+  receivedAt: string;
+  status: 'pending' | 'downloaded' | 'rejected';
 }
 
 export interface BridgePrintJob {
@@ -106,7 +141,10 @@ export interface BridgeEvent {
     | 'new_file'
     | 'new_print_job'
     | 'ai_draft'
-    | 'needs_owner';
+    | 'needs_owner'
+    | 'pending_download'
+    | 'webhook_sent'
+    | 'cloud_api_message';
   payload: Record<string, unknown>;
   timestamp: string;
 }

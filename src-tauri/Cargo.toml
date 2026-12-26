@@ -1,6 +1,6 @@
 [package]
 name = "tech-with-ibrahim-tools"
-version = "1.1.0"
+version = "1.2.0"
 description = "Tech With Ibrahim Tools - Offline-First Windows Desktop Shop OS"
 authors = ["MD Ibrahim Talukder"]
 edition = "2021"
@@ -24,6 +24,9 @@ dirs = "6"
 base64 = "0.22"
 rand = "0.8"
 sha2 = "0.10"
+aes-gcm = "0.10"
+argon2 = "0.5"
+zeroize = { version = "1", features = ["derive"] }
 ureq = { version = "2", features = ["json"] }
 
 [dev-dependencies]

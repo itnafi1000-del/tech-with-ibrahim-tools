@@ -17,14 +17,27 @@ import pino from 'pino';
 import QRCode from 'qrcode';
 import { PDFDocument } from 'pdf-lib';
 import { normalizeBdPhone, parsePrintOrder } from './printParser';
-import { generateShopAiReply } from './shopAiEngine';
+import { generateShopAiReply, generateSmartSuggestions } from './shopAiEngine';
 import type {
   BridgeEvent,
   BridgeFileRecord,
   BridgeMessage,
   BridgePrintJob,
+  DownloadPolicy,
+  PendingDownloadRecord,
   ShopContext,
+  VaultBridgeConfig,
 } from './types';
+
+function stripExtendedPrefix(p: string): string {
+  if (p.startsWith('\\\\?\\UNC\\')) {
+    return `\\\\${p.slice('\\\\?\\UNC\\'.length)}`;
+  }
+  if (p.startsWith('\\\\?\\')) {
+    return p.slice('\\\\?\\'.length);
+  }
+  return p;
+}
 
 function parseArgs(): { port: number; token: string; shopRoot: string } {
   const args = process.argv.slice(2);
@@ -42,9 +55,7 @@ function parseArgs(): { port: number; token: string; shopRoot: string } {
     }
   }
 
-  if (!shopRoot) {
-    shopRoot = path.join(process.cwd(), 'twi-shop-data');
-  }
+  shopRoot = stripExtendedPrefix(shopRoot || path.join(process.cwd(), 'twi-shop-data'));
   if (!token) {
     token = crypto.randomBytes(24).toString('hex');
   }
@@ -53,6 +64,57 @@ function parseArgs(): { port: number; token: string; shopRoot: string } {
 
 const config = parseArgs();
 const logger = pino({ level: 'silent' });
+const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
+
+// In-memory runtime secrets pushed from Rust AES-256-GCM vault (never written to disk)
+let runtimeSecrets: VaultBridgeConfig = {};
+
+// Download permission policy
+let downloadPolicy: DownloadPolicy = 'ask_above_mb';
+let maxAutoDownloadMb = 10;
+const pendingMediaMap = new Map<
+  string,
+  {
+    msg: WAMessage;
+    customer: { id: string; name: string; phone: string; folderPath: string; whatsappDir: string };
+    record: PendingDownloadRecord;
+    caption: string;
+    remoteJid: string;
+  }
+>();
+
+// Sliding-window rate limiter
+const rateBuckets = new Map<string, number[]>();
+function isRateLimited(bucketKey: string, maxPerMinute: number): boolean {
+  const now = Date.now();
+  const windowStart = now - 60_000;
+  const arr = (rateBuckets.get(bucketKey) || []).filter((t) => t > windowStart);
+  if (arr.length >= maxPerMinute) {
+    rateBuckets.set(bucketKey, arr);
+    return true;
+  }
+  arr.push(now);
+  rateBuckets.set(bucketKey, arr);
+  return false;
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const ha = crypto.createHash('sha256').update(a).digest();
+  const hb = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  return /^(https?:\/\/(localhost|127\.0\.0\.1|tauri\.localhost)(:\d+)?|tauri:\/\/localhost)$/i.test(
+    origin,
+  );
+}
+
+function isAllowedHost(host: string | undefined): boolean {
+  if (!host) return true;
+  return /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host);
+}
 
 function sanitizeFolderName(raw: string): string {
   const cleaned = raw
@@ -101,11 +163,11 @@ function loadShopContext(): ShopContext {
     openingHours: '9:00 AM - 10:00 PM',
     weeklyOffDay: 'Friday',
     services: [
-      { id: 'bw-print', name: 'B&W Print / Photocopy', price: '৳3 per page', enabled: true, keywords: ['print', 'bw', 'photocopy', 'xerox', 'প্রিন্ট', 'ফটোকপি', 'সাদাকালো'] },
-      { id: 'color-print', name: 'Color Print', price: '৳10 per page', enabled: true, keywords: ['color', 'colour', 'রঙিন', 'কালার'] },
-      { id: 'passport-photo', name: 'Passport Photo (4 pcs)', price: '৳50', enabled: true, keywords: ['passport', 'photo', 'পাসপোর্ট', 'ছবি', 'stamp'] },
-      { id: 'cv-compose', name: 'CV Compose & Print', price: '৳80', enabled: true, keywords: ['cv', 'resume', 'সিভি', 'biodata'] },
-      { id: 'govt-job-apply', name: 'Online Govt Job Apply', price: '৳50 service charge', enabled: true, keywords: ['job', 'apply', 'teletalk', 'চাকরি', 'আবেদন'] },
+      { id: 'bw-print', name: 'B&W Print / Photocopy', price: 'BDT 3 per page', enabled: true, keywords: ['print', 'bw', 'photocopy', 'xerox', 'প্রিন্ট', 'ফটোকপি', 'সাদাকালো'] },
+      { id: 'color-print', name: 'Color Print', price: 'BDT 10 per page', enabled: true, keywords: ['color', 'colour', 'রঙিন', 'কালার'] },
+      { id: 'passport-photo', name: 'Passport Photo (4 pcs)', price: 'BDT 50', enabled: true, keywords: ['passport', 'photo', 'পাসপোর্ট', 'ছবি', 'stamp'] },
+      { id: 'cv-compose', name: 'CV Compose & Print', price: 'BDT 80', enabled: true, keywords: ['cv', 'resume', 'সিভি', 'biodata'] },
+      { id: 'govt-job-apply', name: 'Online Govt Job Apply', price: 'BDT 50 service charge', enabled: true, keywords: ['job', 'apply', 'teletalk', 'চাকরি', 'আবেদন'] },
       { id: 'passport-apply', name: 'Passport Online Application', price: 'Not available', enabled: false, keywords: ['e-passport', 'passport apply', 'পাসপোর্ট আবেদন'] },
     ],
     customRules: 'Passport photos are ready in 5 minutes. We do not offer home delivery.',
@@ -267,18 +329,24 @@ interface PersistedBridgeState {
   messages: BridgeMessage[];
   files: BridgeFileRecord[];
   printJobs: BridgePrintJob[];
+  pendingDownloads: PendingDownloadRecord[];
 }
 
 const persisted = readJson<PersistedBridgeState>(statePath, {
   messages: [],
   files: [],
   printJobs: [],
+  pendingDownloads: [],
 });
+if (!Array.isArray(persisted.pendingDownloads)) {
+  persisted.pendingDownloads = [];
+}
 
 function saveBridgeState(): void {
   persisted.messages = persisted.messages.slice(0, 300);
   persisted.files = persisted.files.slice(0, 300);
   persisted.printJobs = persisted.printJobs.slice(0, 200);
+  persisted.pendingDownloads = persisted.pendingDownloads.slice(0, 100);
   writeJsonAtomic(statePath, persisted);
 }
 
@@ -292,6 +360,44 @@ function pushEvent(type: BridgeEvent['type'], payload: Record<string, unknown>):
   });
   if (events.length > 200) {
     events.splice(0, events.length - 200);
+  }
+}
+
+async function dispatchOutboundWebhook(
+  eventType: string,
+  payload: Record<string, unknown>,
+): Promise<{ ok: boolean; status?: number; error?: string }> {
+  const url = runtimeSecrets.webhookUrl?.trim();
+  if (!url) return { ok: false, error: 'Webhook URL is not configured in Security Vault.' };
+  const body = JSON.stringify({
+    event: eventType,
+    timestamp: new Date().toISOString(),
+    data: payload,
+  });
+  const ts = String(Math.floor(Date.now() / 1000));
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-TWI-Event': eventType,
+    'X-TWI-Timestamp': ts,
+  };
+  if (runtimeSecrets.webhookSecret?.trim()) {
+    const sig = crypto
+      .createHmac('sha256', runtimeSecrets.webhookSecret.trim())
+      .update(`${ts}.${body}`)
+      .digest('hex');
+    headers['X-TWI-Signature'] = `sha256=${sig}`;
+  }
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body,
+      signal: AbortSignal.timeout(10_000),
+    });
+    pushEvent('webhook_sent', { eventType, status: res.status, ok: res.ok });
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
@@ -319,103 +425,99 @@ function mimeToExt(mime: string): string {
   return '.bin';
 }
 
-async function handleIncomingMessage(msg: WAMessage): Promise<void> {
-  if (!msg.message || msg.key.fromMe) return;
-  const remoteJid = msg.key.remoteJid || '';
-  if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid === 'status@broadcast') return;
+function getDeclaredFileSize(msg: WAMessage): number {
+  const rawLen = msg.message?.documentMessage?.fileLength ?? msg.message?.imageMessage?.fileLength ?? 0;
+  if (typeof rawLen === 'number') return rawLen;
+  if (typeof rawLen === 'bigint') return Number(rawLen);
+  if (typeof rawLen === 'object' && rawLen !== null && 'toNumber' in rawLen) {
+    try {
+      return (rawLen as { toNumber: () => number }).toNumber();
+    } catch {
+      return 0;
+    }
+  }
+  return Number(rawLen) || 0;
+}
 
-  const rawPhone = remoteJid.split('@')[0];
-  const customer = ensureCustomerForSender(rawPhone, msg.pushName || undefined);
-  const text = extractMessageText(msg);
+async function materializeMediaDownload(
+  msg: WAMessage,
+  customer: { id: string; name: string; phone: string; folderPath: string; whatsappDir: string },
+  caption: string,
+): Promise<{
+  savedFilePath: string;
+  savedFileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  pageCount?: number;
+  printJobId?: string;
+}> {
+  const docMsg = msg.message?.documentMessage;
+  const imgMsg = msg.message?.imageMessage;
+  const buffer = (await downloadMediaMessage(
+    msg,
+    'buffer',
+    {},
+    { logger, reuploadRequest: sock!.updateMediaMessage },
+  )) as Buffer;
+
+  const mimeType = docMsg?.mimetype || imgMsg?.mimetype || 'application/octet-stream';
+  const origName = docMsg?.fileName || `whatsapp_image_${Date.now()}${mimeToExt(mimeType)}`;
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const savedFileName = sanitizeFileName(`${stamp}_${origName}`);
+  const savedFilePath = path.join(customer.whatsappDir, savedFileName);
+  fs.writeFileSync(savedFilePath, buffer);
+  const sizeBytes = buffer.byteLength;
   const now = new Date().toISOString();
 
-  let savedFilePath: string | undefined;
-  let savedFileName: string | undefined;
-  let mimeType: string | undefined;
-  let sizeBytes = 0;
   let pageCount: number | undefined;
-
-  const docMsg = msg.message.documentMessage;
-  const imgMsg = msg.message.imageMessage;
-
-  if (docMsg || imgMsg) {
+  if (mimeType.includes('pdf') || savedFileName.toLowerCase().endsWith('.pdf')) {
     try {
-      const buffer = (await downloadMediaMessage(
-        msg,
-        'buffer',
-        {},
-        { logger, reuploadRequest: sock!.updateMediaMessage },
-      )) as Buffer;
-
-      mimeType = docMsg?.mimetype || imgMsg?.mimetype || 'application/octet-stream';
-      const origName = docMsg?.fileName || `whatsapp_image_${Date.now()}${mimeToExt(mimeType)}`;
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      savedFileName = sanitizeFileName(`${stamp}_${origName}`);
-      savedFilePath = path.join(customer.whatsappDir, savedFileName);
-      fs.writeFileSync(savedFilePath, buffer);
-      sizeBytes = buffer.byteLength;
-
-      if (mimeType.includes('pdf') || savedFileName.toLowerCase().endsWith('.pdf')) {
-        try {
-          const pdfDoc = await PDFDocument.load(buffer, { ignoreEncryption: true });
-          pageCount = pdfDoc.getPageCount();
-        } catch {
-          pageCount = undefined;
-        }
-      }
-
-      const fileRecord: BridgeFileRecord = {
-        id: crypto.randomUUID(),
-        customerId: customer.id,
-        customerPhone: customer.phone,
-        customerName: customer.name,
-        fileName: savedFileName,
-        savedPath: savedFilePath,
-        mimeType,
-        sizeBytes,
-        pageCount,
-        caption: text || undefined,
-        receivedAt: now,
-      };
-      persisted.files.unshift(fileRecord);
-
-      appendCustomerWhatsAppRecord(customer, {
-        id: fileRecord.id,
-        category: 'whatsapp',
-        fileName: savedFileName,
-        relativePath: path.join('WhatsApp', savedFileName),
-        fullPath: savedFilePath,
-        mimeType,
-        sizeBytes,
-        summary: pageCount ? `WhatsApp PDF (${pageCount} pages)` : 'WhatsApp file received',
-        createdAt: now,
-      });
-
-      pushEvent('new_file', {
-        customerName: customer.name,
-        customerPhone: customer.phone,
-        fileName: savedFileName,
-        savedPath: savedFilePath,
-        pageCount,
-      });
-    } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
+      const pdfDoc = await PDFDocument.load(buffer, { ignoreEncryption: true });
+      pageCount = pdfDoc.getPageCount();
+    } catch {
+      pageCount = undefined;
     }
   }
 
+  const fileRecord: BridgeFileRecord = {
+    id: crypto.randomUUID(),
+    customerId: customer.id,
+    customerPhone: customer.phone,
+    customerName: customer.name,
+    fileName: savedFileName,
+    savedPath: savedFilePath,
+    mimeType,
+    sizeBytes,
+    pageCount,
+    caption: caption || undefined,
+    receivedAt: now,
+  };
+  persisted.files.unshift(fileRecord);
+
+  appendCustomerWhatsAppRecord(customer, {
+    id: fileRecord.id,
+    category: 'whatsapp',
+    fileName: savedFileName,
+    relativePath: path.join('WhatsApp', savedFileName),
+    fullPath: savedFilePath,
+    mimeType,
+    sizeBytes,
+    summary: pageCount ? `WhatsApp PDF (${pageCount} pages)` : 'WhatsApp file received',
+    createdAt: now,
+  });
+
+  pushEvent('new_file', {
+    customerName: customer.name,
+    customerPhone: customer.phone,
+    fileName: savedFileName,
+    savedPath: savedFilePath,
+    pageCount,
+  });
+
   const shopContext = loadShopContext();
   let printJobId: string | undefined;
-
-  // Check if message or file represents a print job
-  const order = parsePrintOrder(
-    text,
-    savedFileName && mimeType
-      ? { fileName: savedFileName, mimeType, pageCount }
-      : undefined,
-    shopContext,
-  );
-
-  if (order && savedFilePath && savedFileName && mimeType) {
+  const order = parsePrintOrder(caption, { fileName: savedFileName, mimeType, pageCount }, shopContext);
+  if (order) {
     const job: BridgePrintJob = {
       id: crypto.randomUUID(),
       status: 'pending',
@@ -440,14 +542,91 @@ async function handleIncomingMessage(msg: WAMessage): Promise<void> {
       customerPhone: customer.phone,
       fileName: savedFileName,
     });
+    void dispatchOutboundWebhook('new_print_job', {
+      jobId: job.id,
+      customerName: customer.name,
+      customerPhone: customer.phone,
+      summary: order.summary,
+      fileName: savedFileName,
+    });
   }
 
+  return { savedFilePath, savedFileName, mimeType, sizeBytes, pageCount, printJobId };
+}
+
+async function handleIncomingMessage(msg: WAMessage): Promise<void> {
+  if (!msg.message || msg.key.fromMe) return;
+  const remoteJid = msg.key.remoteJid || '';
+  if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid === 'status@broadcast') return;
+
+  const rawPhone = remoteJid.split('@')[0];
+  const customer = ensureCustomerForSender(rawPhone, msg.pushName || undefined);
+  const text = extractMessageText(msg);
+  const now = new Date().toISOString();
+
+  let savedFilePath: string | undefined;
+  let savedFileName: string | undefined;
+  let mimeType: string | undefined;
+  let pageCount: number | undefined;
+  let printJobId: string | undefined;
+  let heldForPermission = false;
+
+  const docMsg = msg.message.documentMessage;
+  const imgMsg = msg.message.imageMessage;
+
+  if (docMsg || imgMsg) {
+    const declaredSize = getDeclaredFileSize(msg);
+    const shouldAsk =
+      downloadPolicy === 'ask_always' ||
+      (downloadPolicy === 'ask_above_mb' && declaredSize > maxAutoDownloadMb * 1024 * 1024);
+
+    if (shouldAsk) {
+      heldForPermission = true;
+      const mime = docMsg?.mimetype || imgMsg?.mimetype || 'application/octet-stream';
+      const origName = docMsg?.fileName || `whatsapp_image_${Date.now()}${mimeToExt(mime)}`;
+      const pendingRec: PendingDownloadRecord = {
+        id: crypto.randomUUID(),
+        customerId: customer.id,
+        customerPhone: customer.phone,
+        customerName: customer.name,
+        fileName: sanitizeFileName(origName),
+        mimeType: mime,
+        sizeBytes: declaredSize,
+        caption: text || undefined,
+        receivedAt: now,
+        status: 'pending',
+      };
+      persisted.pendingDownloads.unshift(pendingRec);
+      pendingMediaMap.set(pendingRec.id, { msg, customer, record: pendingRec, caption: text, remoteJid });
+      pushEvent('pending_download', {
+        id: pendingRec.id,
+        customerName: customer.name,
+        fileName: pendingRec.fileName,
+        sizeBytes: declaredSize,
+      });
+    } else {
+      try {
+        const res = await materializeMediaDownload(msg, customer, text);
+        savedFilePath = res.savedFilePath;
+        savedFileName = res.savedFileName;
+        mimeType = res.mimeType;
+        pageCount = res.pageCount;
+        printJobId = res.printJobId;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+      }
+    }
+  }
+
+  const shopContext = loadShopContext();
   let aiDraftReply: string | undefined;
   let aiReplied = false;
+  let smartSuggestions: string[] = [];
 
   if (text && shopContext.replyMode !== 'off') {
-    const aiResult = await generateShopAiReply(text, shopContext);
+    const aiResult = await generateShopAiReply(text, shopContext, runtimeSecrets);
     aiDraftReply = aiResult.replyText;
+    smartSuggestions = aiResult.smartSuggestions;
 
     if (shopContext.replyMode === 'auto' && !aiResult.needsOwner && sock) {
       try {
@@ -469,6 +648,14 @@ async function handleIncomingMessage(msg: WAMessage): Promise<void> {
         draft: aiDraftReply,
       });
     }
+  } else {
+    // Always generate 3 smart suggestions for every incoming message (even when auto-reply is off or file-only)
+    const job = printJobId ? persisted.printJobs.find((j) => j.id === printJobId) : undefined;
+    smartSuggestions = generateSmartSuggestions(text, shopContext, {
+      hasFile: Boolean(savedFileName || heldForPermission),
+      orderSummary: job?.order.summary,
+      estimatedCostBdt: job?.order.estimatedCostBdt,
+    });
   }
 
   const msgRecord: BridgeMessage = {
@@ -476,14 +663,22 @@ async function handleIncomingMessage(msg: WAMessage): Promise<void> {
     customerPhone: customer.phone,
     customerName: customer.name,
     direction: 'in',
-    text: text || (savedFileName ? `[Sent file: ${savedFileName}]` : ''),
+    text:
+      text ||
+      (savedFileName
+        ? `[Sent file: ${savedFileName}]`
+        : heldForPermission
+          ? '[Sent file — waiting for download permission]'
+          : ''),
     timestamp: now,
+    channel: 'baileys',
     filePath: savedFilePath,
     fileName: savedFileName,
     mimeType,
     pageCount,
     aiDraftReply,
     aiReplied,
+    smartSuggestions,
     printJobId,
   };
   persisted.messages.unshift(msgRecord);
@@ -493,6 +688,13 @@ async function handleIncomingMessage(msg: WAMessage): Promise<void> {
     customerName: customer.name,
     customerPhone: customer.phone,
     text: msgRecord.text,
+  });
+  void dispatchOutboundWebhook('new_message', {
+    id: msgRecord.id,
+    customerName: customer.name,
+    customerPhone: customer.phone,
+    text: msgRecord.text,
+    channel: 'baileys',
   });
 }
 
@@ -556,7 +758,11 @@ async function connectWhatsApp(): Promise<void> {
 
     if (qr) {
       try {
-        qrDataUrl = await QRCode.toDataURL(qr, { width: 320, margin: 2, color: { dark: '#000000', light: '#ffffff' } });
+        qrDataUrl = await QRCode.toDataURL(qr, {
+          width: 320,
+          margin: 2,
+          color: { dark: '#000000', light: '#ffffff' },
+        });
         connectionState = 'qr';
         lastError = null;
         reconnectAttempts = 0;
@@ -580,7 +786,9 @@ async function connectWhatsApp(): Promise<void> {
     if (connection === 'close') {
       const boomErr = lastDisconnect?.error as Boom | undefined;
       const statusCode = boomErr?.output?.statusCode;
-      const errMsg = boomErr?.message || (lastDisconnect?.error ? String(lastDisconnect.error) : 'Connection closed');
+      const errMsg =
+        boomErr?.message ||
+        (lastDisconnect?.error ? String(lastDisconnect.error) : 'Connection closed');
       const loggedOut = statusCode === DisconnectReason.loggedOut;
       const restartRequired = statusCode === DisconnectReason.restartRequired;
 
@@ -614,7 +822,7 @@ async function connectWhatsApp(): Promise<void> {
         return;
       }
 
-      lastError = `WhatsApp closed (code ${statusCode ?? 'unknown'}): ${errMsg}`;
+      lastError = `WhatsApp connection interrupted (code ${statusCode ?? 'unknown'}). Reconnecting... (${errMsg})`;
       pushEvent('connection', { state: 'disconnected', error: lastError });
 
       if (reconnectAttempts < 5) {
@@ -673,24 +881,122 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(payload),
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+    'X-Frame-Options': 'DENY',
   });
   res.end(payload);
 }
 
-async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+async function readRawBody(req: http.IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
+  let total = 0;
   for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      throw Object.assign(new Error('Request payload exceeds 2 MB limit'), { statusCode: 413 });
+    }
+    chunks.push(buf);
   }
-  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  return Buffer.concat(chunks).toString('utf8').trim();
+}
+
+async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const raw = await readRawBody(req);
   if (!raw) return {};
   return JSON.parse(raw) as Record<string, unknown>;
 }
 
 const server = http.createServer(async (req, res) => {
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+  const host = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+
+  if (!isAllowedHost(host) || !isAllowedOrigin(origin)) {
+    sendJson(res, 403, { error: 'Forbidden origin or host header' });
+    return;
+  }
+
   const url = new URL(req.url || '/', 'http://127.0.0.1');
-  const reqToken = req.headers['x-bridge-token'];
-  if (url.pathname !== '/health' && reqToken !== config.token) {
+  const remoteIp = req.socket.remoteAddress || 'local';
+  const isSensitiveRoute = url.pathname === '/send' || url.pathname === '/pair-code';
+  if (isRateLimited(`${remoteIp}:${isSensitiveRoute ? 'send' : 'gen'}`, isSensitiveRoute ? 25 : 240)) {
+    sendJson(res, 429, { error: 'Rate limit exceeded. Please wait a moment.' });
+    return;
+  }
+
+  // Meta Webhook verification/events bypass X-Bridge-Token (validated via verify_token / HMAC instead)
+  if (url.pathname === '/webhooks/meta') {
+    if (req.method === 'GET') {
+      const mode = url.searchParams.get('hub.mode');
+      const verifyToken = url.searchParams.get('hub.verify_token') || '';
+      const challenge = url.searchParams.get('hub.challenge') || '';
+      const expected = runtimeSecrets.metaWebhookVerifyToken || '';
+      if (mode === 'subscribe' && expected && timingSafeEqualStr(verifyToken, expected)) {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(challenge);
+        return;
+      }
+      sendJson(res, 403, { error: 'Webhook verification failed' });
+      return;
+    }
+    if (req.method === 'POST') {
+      try {
+        const raw = await readRawBody(req);
+        const secret = runtimeSecrets.webhookSecret?.trim() || '';
+        if (secret) {
+          const sigHeader = String(req.headers['x-hub-signature-256'] || '');
+          const expectedSig = `sha256=${crypto.createHmac('sha256', secret).update(raw).digest('hex')}`;
+          if (!sigHeader || !timingSafeEqualStr(sigHeader, expectedSig)) {
+            sendJson(res, 403, { error: 'Invalid webhook HMAC signature' });
+            return;
+          }
+        }
+        const payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+        const entries = Array.isArray(payload.entry) ? payload.entry : [];
+        const ctx = loadShopContext();
+        for (const entry of entries) {
+          const changes = Array.isArray((entry as { changes?: unknown[] }).changes)
+            ? (entry as { changes: Array<{ value?: { messages?: unknown[]; contacts?: Array<{ profile?: { name?: string }; wa_id?: string }> } }> }).changes
+            : [];
+          for (const ch of changes) {
+            const messages = ch.value?.messages || [];
+            const contacts = ch.value?.contacts || [];
+            for (const m of messages as Array<{ id?: string; from?: string; text?: { body?: string } }>) {
+              const from = m.from || '';
+              const bodyText = m.text?.body || '';
+              if (!from || !bodyText) continue;
+              const contactName = contacts.find((c) => c.wa_id === from)?.profile?.name;
+              const customer = ensureCustomerForSender(from, contactName);
+              const aiResult = await generateShopAiReply(bodyText, ctx, runtimeSecrets);
+              const rec: BridgeMessage = {
+                id: m.id || crypto.randomUUID(),
+                customerPhone: customer.phone,
+                customerName: customer.name,
+                direction: 'in',
+                text: bodyText,
+                timestamp: new Date().toISOString(),
+                channel: 'meta_cloud',
+                aiDraftReply: aiResult.replyText,
+                smartSuggestions: aiResult.smartSuggestions,
+              };
+              persisted.messages.unshift(rec);
+              pushEvent('cloud_api_message', { id: rec.id, customerPhone: customer.phone, text: bodyText });
+            }
+          }
+        }
+        saveBridgeState();
+        sendJson(res, 200, { ok: true });
+        return;
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        return;
+      }
+    }
+  }
+
+  const reqToken = typeof req.headers['x-bridge-token'] === 'string' ? req.headers['x-bridge-token'] : '';
+  if (url.pathname !== '/health' && (!reqToken || !timingSafeEqualStr(reqToken, config.token))) {
     sendJson(res, 401, { error: 'Unauthorized bridge request' });
     return;
   }
@@ -698,6 +1004,13 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.method === 'GET' && url.pathname === '/health') {
       sendJson(res, 200, { ok: true, service: 'twi-whatsapp-bridge', connectionState });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/vault-config') {
+      const body = await readBody(req);
+      runtimeSecrets = { ...runtimeSecrets, ...(body as VaultBridgeConfig) };
+      sendJson(res, 200, { ok: true });
       return;
     }
 
@@ -709,6 +1022,7 @@ const server = http.createServer(async (req, res) => {
         connectedName,
         lastError,
         pendingPrintJobs: persisted.printJobs.filter((j) => j.status === 'pending').length,
+        pendingDownloadsCount: persisted.pendingDownloads.filter((d) => d.status === 'pending').length,
       });
       return;
     }
@@ -725,7 +1039,53 @@ const server = http.createServer(async (req, res) => {
         messages: persisted.messages,
         files: persisted.files,
         printJobs: persisted.printJobs,
+        pendingDownloads: persisted.pendingDownloads,
+        downloadPolicy,
+        maxAutoDownloadMb,
       });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/download-policy') {
+      const body = await readBody(req);
+      const pol = String(body.policy || '');
+      if (pol === 'auto' || pol === 'ask_always' || pol === 'ask_above_mb') {
+        downloadPolicy = pol;
+      }
+      if (body.maxAutoMb !== undefined) {
+        maxAutoDownloadMb = Math.max(1, Math.min(200, Number(body.maxAutoMb) || 10));
+      }
+      sendJson(res, 200, { ok: true, downloadPolicy, maxAutoDownloadMb });
+      return;
+    }
+
+    const acceptDlMatch = /^\/pending-downloads\/([^/]+)\/accept$/.exec(url.pathname);
+    if (req.method === 'POST' && acceptDlMatch) {
+      const id = acceptDlMatch[1];
+      const pending = pendingMediaMap.get(id);
+      const rec = persisted.pendingDownloads.find((d) => d.id === id);
+      if (!pending || !rec) {
+        sendJson(res, 404, { error: 'Pending download not found or expired' });
+        return;
+      }
+      const downloaded = await materializeMediaDownload(pending.msg, pending.customer, pending.caption);
+      rec.status = 'downloaded';
+      pendingMediaMap.delete(id);
+      saveBridgeState();
+      sendJson(res, 200, { ok: true, file: downloaded });
+      return;
+    }
+
+    const rejectDlMatch = /^\/pending-downloads\/([^/]+)\/reject$/.exec(url.pathname);
+    if (req.method === 'POST' && rejectDlMatch) {
+      const id = rejectDlMatch[1];
+      const rec = persisted.pendingDownloads.find((d) => d.id === id);
+      if (rec) {
+        rec.status = 'rejected';
+      }
+      pendingMediaMap.delete(id);
+      saveBridgeState();
+      sendJson(res, 200, { ok: true });
       return;
     }
 
@@ -801,10 +1161,176 @@ const server = http.createServer(async (req, res) => {
         direction: 'out',
         text,
         timestamp: new Date().toISOString(),
+        channel: 'baileys',
       };
       persisted.messages.unshift(outMsg);
       saveBridgeState();
       sendJson(res, 200, { ok: true, message: outMsg });
+      return;
+    }
+
+    // Official Meta WhatsApp Business Cloud API v21.0
+    if (req.method === 'POST' && url.pathname === '/cloud-api/test') {
+      const phoneId = runtimeSecrets.metaPhoneNumberId?.trim() || '';
+      const token = runtimeSecrets.metaAccessToken?.trim() || '';
+      const ver = runtimeSecrets.metaApiVersion?.trim() || 'v21.0';
+      if (!phoneId || !token) {
+        sendJson(res, 400, { error: 'Configure Meta Phone Number ID & Access Token in Security Vault first.' });
+        return;
+      }
+      const apiRes = await fetch(
+        `https://graph.facebook.com/${encodeURIComponent(ver)}/${encodeURIComponent(phoneId)}?fields=display_phone_number,verified_name`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(12_000),
+        },
+      );
+      const data = (await apiRes.json()) as Record<string, unknown>;
+      if (!apiRes.ok) {
+        sendJson(res, apiRes.status, { ok: false, error: JSON.stringify(data) });
+        return;
+      }
+      sendJson(res, 200, { ok: true, data });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/cloud-api/send') {
+      const body = await readBody(req);
+      const rawPhone = String(body.phone || '');
+      const text = String(body.text || '').trim();
+      const templateName = body.templateName ? String(body.templateName).trim() : '';
+      const phoneId = runtimeSecrets.metaPhoneNumberId?.trim() || '';
+      const token = runtimeSecrets.metaAccessToken?.trim() || '';
+      const ver = runtimeSecrets.metaApiVersion?.trim() || 'v21.0';
+      if (!phoneId || !token) {
+        sendJson(res, 400, { error: 'Configure Meta Cloud API credentials in Security Vault first.' });
+        return;
+      }
+      let digits = rawPhone.replace(/\D/g, '');
+      if (digits.startsWith('0') && digits.length === 11) {
+        digits = `88${digits}`;
+      }
+      if (!digits || (!text && !templateName)) {
+        sendJson(res, 400, { error: 'Recipient phone and message text (or template) required.' });
+        return;
+      }
+      const graphBody = templateName
+        ? {
+            messaging_product: 'whatsapp',
+            to: digits,
+            type: 'template',
+            template: { name: templateName, language: { code: 'en_US' } },
+          }
+        : {
+            messaging_product: 'whatsapp',
+            to: digits,
+            type: 'text',
+            text: { body: text },
+          };
+      const apiRes = await fetch(
+        `https://graph.facebook.com/${encodeURIComponent(ver)}/${encodeURIComponent(phoneId)}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(graphBody),
+          signal: AbortSignal.timeout(15_000),
+        },
+      );
+      const data = (await apiRes.json()) as Record<string, unknown>;
+      if (!apiRes.ok) {
+        sendJson(res, apiRes.status, { ok: false, error: JSON.stringify(data) });
+        return;
+      }
+      const outMsg: BridgeMessage = {
+        id: crypto.randomUUID(),
+        customerPhone: normalizeBdPhone(rawPhone),
+        customerName: normalizeBdPhone(rawPhone),
+        direction: 'out',
+        text: templateName ? `[Template: ${templateName}]` : text,
+        timestamp: new Date().toISOString(),
+        channel: 'meta_cloud',
+      };
+      persisted.messages.unshift(outMsg);
+      saveBridgeState();
+      sendJson(res, 200, { ok: true, message: outMsg, metaResponse: data });
+      return;
+    }
+
+    // Custom REST Gateway send
+    if (req.method === 'POST' && url.pathname === '/gateway-api/send') {
+      const body = await readBody(req);
+      const phone = String(body.phone || '').trim();
+      const text = String(body.text || '').trim();
+      const gwUrl = runtimeSecrets.customGatewayUrl?.trim() || '';
+      if (!gwUrl) {
+        sendJson(res, 400, { error: 'Configure Custom Gateway URL in Security Vault first.' });
+        return;
+      }
+      if (!phone || !text) {
+        sendJson(res, 400, { error: 'Phone and message text are required.' });
+        return;
+      }
+      const ctx = loadShopContext();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const authHeader = runtimeSecrets.customGatewayAuthHeader?.trim() || 'Authorization';
+      const authToken = runtimeSecrets.customGatewayToken?.trim() || '';
+      if (authToken) {
+        headers[authHeader] = authHeader.toLowerCase() === 'authorization' && !authToken.startsWith('Bearer ')
+          ? `Bearer ${authToken}`
+          : authToken;
+      }
+      const gwRes = await fetch(gwUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ phone, text, shopName: ctx.shopName }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const outMsg: BridgeMessage = {
+        id: crypto.randomUUID(),
+        customerPhone: normalizeBdPhone(phone),
+        customerName: normalizeBdPhone(phone),
+        direction: 'out',
+        text,
+        timestamp: new Date().toISOString(),
+        channel: 'custom_gateway',
+      };
+      persisted.messages.unshift(outMsg);
+      saveBridgeState();
+      sendJson(res, gwRes.ok ? 200 : gwRes.status, {
+        ok: gwRes.ok,
+        status: gwRes.status,
+        message: outMsg,
+      });
+      return;
+    }
+
+    // Signed Webhook Test
+    if (req.method === 'POST' && url.pathname === '/webhooks/test') {
+      const ctx = loadShopContext();
+      const result = await dispatchOutboundWebhook('ping', {
+        shopName: ctx.shopName,
+        connectionState,
+        note: 'Signed HMAC-SHA256 webhook verification test',
+      });
+      sendJson(res, result.ok ? 200 : 400, result);
+      return;
+    }
+
+    // Always-on smart suggestions endpoint
+    if (req.method === 'POST' && url.pathname === '/ai/suggestions') {
+      const body = await readBody(req);
+      const message = String(body.message || '');
+      const hasFile = Boolean(body.hasFile);
+      const ctx = loadShopContext();
+      const aiReply = await generateShopAiReply(message, ctx, runtimeSecrets);
+      const suggestions = generateSmartSuggestions(message, ctx, {
+        matchedIntent: aiReply.matchedIntent,
+        hasFile,
+      });
+      sendJson(res, 200, { ok: true, suggestions });
       return;
     }
 
@@ -853,7 +1379,11 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const message = String(body.message || '');
       const fileName = body.fileName ? String(body.fileName) : undefined;
-      const mimeType = body.mimeType ? String(body.mimeType) : fileName?.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg';
+      const mimeType = body.mimeType
+        ? String(body.mimeType)
+        : fileName?.endsWith('.pdf')
+          ? 'application/pdf'
+          : 'image/jpeg';
       const pageCount = body.pageCount ? Number(body.pageCount) : undefined;
       const ctx = (body.shopContext as ShopContext | undefined) || loadShopContext();
 
@@ -862,14 +1392,15 @@ const server = http.createServer(async (req, res) => {
         fileName ? { fileName, mimeType, pageCount } : undefined,
         ctx,
       );
-      const aiReply = await generateShopAiReply(message, ctx);
+      const aiReply = await generateShopAiReply(message, ctx, runtimeSecrets);
       sendJson(res, 200, { parsedOrder, aiReply });
       return;
     }
 
     sendJson(res, 404, { error: 'Not found' });
   } catch (err) {
-    sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    const status = (err as { statusCode?: number }).statusCode || 500;
+    sendJson(res, status, { error: err instanceof Error ? err.message : String(err) });
   }
 });
 

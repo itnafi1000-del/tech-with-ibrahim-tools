@@ -87,6 +87,9 @@ export interface ShopServiceItem {
   notes: string;
 }
 
+export type DownloadPolicy = 'auto' | 'ask_always' | 'ask_above_mb';
+export type MessageChannel = 'baileys' | 'meta_cloud' | 'custom_gateway';
+
 export interface ShopContextData {
   shopName: string;
   ownerName: string;
@@ -98,11 +101,111 @@ export interface ShopContextData {
   services: ShopServiceItem[];
   customRules: string;
   replyMode: 'off' | 'draft' | 'auto';
-  aiProvider: 'local' | 'gemini' | 'openai' | 'ollama';
+  aiProvider: 'local' | 'gemini' | 'openai' | 'anthropic' | 'openrouter' | 'ollama';
   apiKey: string;
   model: string;
   ollamaUrl: string;
   autoReplyOnAccept: boolean;
+}
+
+export interface MaskedField {
+  isSet: boolean;
+  hint: string;
+}
+
+export interface VaultSecretsPayload {
+  geminiApiKey: string;
+  openaiApiKey: string;
+  anthropicApiKey: string;
+  openrouterApiKey: string;
+  ollamaUrl: string;
+  metaPhoneNumberId: string;
+  metaWabaId: string;
+  metaAccessToken: string;
+  metaWebhookVerifyToken: string;
+  metaApiVersion: string;
+  webhookUrl: string;
+  webhookSecret: string;
+  customGatewayUrl: string;
+  customGatewayAuthHeader: string;
+  customGatewayToken: string;
+  courierApiKey: string;
+}
+
+export interface VaultSecretsMasked {
+  geminiApiKey: MaskedField;
+  openaiApiKey: MaskedField;
+  anthropicApiKey: MaskedField;
+  openrouterApiKey: MaskedField;
+  ollamaUrl: string;
+  metaPhoneNumberId: string;
+  metaWabaId: string;
+  metaAccessToken: MaskedField;
+  metaWebhookVerifyToken: MaskedField;
+  metaApiVersion: string;
+  webhookUrl: string;
+  webhookSecret: MaskedField;
+  customGatewayUrl: string;
+  customGatewayAuthHeader: string;
+  customGatewayToken: MaskedField;
+  courierApiKey: MaskedField;
+}
+
+export interface SecurityStatus {
+  cipher: string;
+  kdf: string;
+  vaultExists: boolean;
+  pinProtected: boolean;
+  unlocked: boolean;
+  lockoutRemainingSec: number;
+  configuredProviders: string[];
+  encryptedFilesCount: number;
+  bridgeHardening: {
+    timingSafeAuth: boolean;
+    strictCors: boolean;
+    rateLimited: boolean;
+    hmacWebhooks: boolean;
+  };
+}
+
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseNotes: string;
+  assetName: string | null;
+  downloadUrl: string | null;
+  sizeBytes: number | null;
+  releasePageUrl: string;
+}
+
+export interface NodeRuntimeStatus {
+  available: boolean;
+  path: string | null;
+  isPortable: boolean;
+  version: string | null;
+}
+
+export interface DownloadProgressEvent {
+  taskId: string;
+  label: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  status: 'downloading' | 'complete' | 'error';
+}
+
+export interface PendingDownloadRecord {
+  id: string;
+  customerId: string;
+  customerPhone: string;
+  customerName: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  caption?: string;
+  receivedAt: string;
+  status: 'pending' | 'downloaded' | 'rejected';
 }
 
 export interface WhatsAppStatus {
@@ -134,12 +237,14 @@ export interface WhatsAppMessage {
   direction: 'in' | 'out';
   text: string;
   timestamp: string;
+  channel?: MessageChannel;
   filePath?: string;
   fileName?: string;
   mimeType?: string;
   pageCount?: number;
   aiDraftReply?: string;
   aiReplied?: boolean;
+  smartSuggestions?: string[];
   printJobId?: string;
 }
 
@@ -177,6 +282,9 @@ export interface WhatsAppStatePayload {
   messages: WhatsAppMessage[];
   files: WhatsAppFileRecord[];
   printJobs: WhatsAppPrintJob[];
+  pendingDownloads?: PendingDownloadRecord[];
+  downloadPolicy?: DownloadPolicy;
+  maxAutoDownloadMb?: number;
 }
 
 export const DEFAULT_SHOP_CONTEXT: ShopContextData = {
@@ -788,7 +896,13 @@ export async function waTestAi(payload: {
   shopContext: ShopContextData;
 }): Promise<{
   parsedOrder: ParsedPrintOrder | null;
-  aiReply: { replyText: string; needsOwner: boolean; providerUsed: string; matchedIntent: string };
+  aiReply: {
+    replyText: string;
+    needsOwner: boolean;
+    providerUsed: string;
+    matchedIntent: string;
+    smartSuggestions?: string[];
+  };
 }> {
   if (isDesktopApp()) {
     return tauriInvoke('whatsapp_test_ai', {
@@ -798,7 +912,6 @@ export async function waTestAi(payload: {
       shopContext: payload.shopContext,
     });
   }
-  // Browser-safe lightweight preview fallback
   return {
     parsedOrder: null,
     aiReply: {
@@ -806,8 +919,247 @@ export async function waTestAi(payload: {
       needsOwner: false,
       providerUsed: 'local',
       matchedIntent: 'web_preview',
+      smartSuggestions: [
+        `Thanks for messaging ${payload.shopContext.shopName}! Please send your file or order details.`,
+        `Location: ${payload.shopContext.address}. Open: ${payload.shopContext.openingHours}.`,
+        `For quick assistance, call ${payload.shopContext.phone}.`,
+      ],
     },
   };
+}
+
+// --- Security Vault & E2E Encryption ---
+
+export const EMPTY_VAULT_SECRETS: VaultSecretsPayload = {
+  geminiApiKey: '',
+  openaiApiKey: '',
+  anthropicApiKey: '',
+  openrouterApiKey: '',
+  ollamaUrl: 'http://127.0.0.1:11434',
+  metaPhoneNumberId: '',
+  metaWabaId: '',
+  metaAccessToken: '',
+  metaWebhookVerifyToken: '',
+  metaApiVersion: 'v21.0',
+  webhookUrl: '',
+  webhookSecret: '',
+  customGatewayUrl: '',
+  customGatewayAuthHeader: 'Authorization',
+  customGatewayToken: '',
+  courierApiKey: '',
+};
+
+export async function desktopGetSecurityStatus(): Promise<SecurityStatus> {
+  if (isDesktopApp()) {
+    return tauriInvoke<SecurityStatus>('get_security_status');
+  }
+  return {
+    cipher: 'AES-256-GCM',
+    kdf: 'Argon2id',
+    vaultExists: false,
+    pinProtected: false,
+    unlocked: true,
+    lockoutRemainingSec: 0,
+    configuredProviders: [],
+    encryptedFilesCount: 0,
+    bridgeHardening: {
+      timingSafeAuth: true,
+      strictCors: true,
+      rateLimited: true,
+      hmacWebhooks: true,
+    },
+  };
+}
+
+export async function desktopGetVaultSecretsMasked(): Promise<VaultSecretsMasked> {
+  if (isDesktopApp()) {
+    return tauriInvoke<VaultSecretsMasked>('get_vault_secrets_masked');
+  }
+  const emptyField: MaskedField = { isSet: false, hint: '' };
+  return {
+    geminiApiKey: emptyField,
+    openaiApiKey: emptyField,
+    anthropicApiKey: emptyField,
+    openrouterApiKey: emptyField,
+    ollamaUrl: 'http://127.0.0.1:11434',
+    metaPhoneNumberId: '',
+    metaWabaId: '',
+    metaAccessToken: emptyField,
+    metaWebhookVerifyToken: emptyField,
+    metaApiVersion: 'v21.0',
+    webhookUrl: '',
+    webhookSecret: emptyField,
+    customGatewayUrl: '',
+    customGatewayAuthHeader: 'Authorization',
+    customGatewayToken: emptyField,
+    courierApiKey: emptyField,
+  };
+}
+
+export async function desktopGetVaultSecretsForEdit(): Promise<VaultSecretsPayload> {
+  if (isDesktopApp()) {
+    return tauriInvoke<VaultSecretsPayload>('get_vault_secrets_for_edit');
+  }
+  return { ...EMPTY_VAULT_SECRETS };
+}
+
+export async function desktopSaveVaultSecrets(secrets: VaultSecretsPayload): Promise<SecurityStatus> {
+  if (!isDesktopApp()) {
+    throw new Error('Encrypted Vault storage requires the Windows Desktop App.');
+  }
+  return tauriInvoke<SecurityStatus>('save_vault_secrets', { secrets });
+}
+
+export async function desktopSetVaultPin(newPin: string, currentPin?: string): Promise<SecurityStatus> {
+  return tauriInvoke<SecurityStatus>('set_vault_pin', {
+    newPin,
+    currentPin: currentPin ?? null,
+  });
+}
+
+export async function desktopUnlockVault(pin: string): Promise<SecurityStatus> {
+  return tauriInvoke<SecurityStatus>('unlock_vault', { pin });
+}
+
+export async function desktopLockVault(): Promise<SecurityStatus> {
+  return tauriInvoke<SecurityStatus>('lock_vault');
+}
+
+export async function desktopRemoveVaultPin(currentPin: string): Promise<SecurityStatus> {
+  return tauriInvoke<SecurityStatus>('remove_vault_pin', { currentPin });
+}
+
+export async function desktopEncryptCustomerFile(fullPath: string): Promise<string> {
+  return tauriInvoke<string>('encrypt_customer_file', { fullPath });
+}
+
+export async function desktopDecryptCustomerFileBase64(fullPath: string): Promise<string> {
+  return tauriInvoke<string>('decrypt_customer_file_base64', { fullPath });
+}
+
+export async function desktopDecryptCustomerFileToDisk(fullPath: string): Promise<string> {
+  return tauriInvoke<string>('decrypt_customer_file_to_disk', { fullPath });
+}
+
+// --- Auto-Updater & Portable Node Runtime Downloader ---
+
+export async function desktopCheckAppUpdate(): Promise<AppUpdateInfo> {
+  if (!isDesktopApp()) {
+    return {
+      currentVersion: '1.2.0',
+      latestVersion: '1.2.0',
+      updateAvailable: false,
+      releaseNotes: '',
+      assetName: null,
+      downloadUrl: null,
+      sizeBytes: null,
+      releasePageUrl: 'https://github.com/itnafi1000-del/tech-with-ibrahim-tools/releases/latest',
+    };
+  }
+  return tauriInvoke<AppUpdateInfo>('check_app_update');
+}
+
+export async function desktopDownloadAndInstallUpdate(
+  downloadUrl: string,
+  fileName: string,
+): Promise<{ ok: boolean; path: string; sizeBytes: number }> {
+  return tauriInvoke('download_and_install_update', { downloadUrl, fileName });
+}
+
+export async function desktopCheckNodeRuntime(): Promise<NodeRuntimeStatus> {
+  if (!isDesktopApp()) {
+    return { available: false, path: null, isPortable: false, version: null };
+  }
+  return tauriInvoke<NodeRuntimeStatus>('check_node_runtime');
+}
+
+export async function desktopDownloadPortableNode(): Promise<{
+  ok: boolean;
+  path: string;
+  version: string;
+  sizeBytes: number;
+}> {
+  return tauriInvoke('download_portable_node_runtime');
+}
+
+// --- Expanded WhatsApp APIs & Smart Suggestions ---
+
+export async function waCloudApiTest(): Promise<{ ok: boolean; data?: Record<string, unknown>; error?: string }> {
+  return tauriInvoke('whatsapp_cloud_api_test');
+}
+
+export async function waCloudApiSend(
+  phone: string,
+  text: string,
+  templateName?: string,
+): Promise<{ ok: boolean; message?: WhatsAppMessage; error?: string }> {
+  return tauriInvoke('whatsapp_cloud_api_send', {
+    phone,
+    text,
+    templateName: templateName ?? null,
+  });
+}
+
+export async function waGatewaySend(
+  phone: string,
+  text: string,
+): Promise<{ ok: boolean; status?: number; message?: WhatsAppMessage }> {
+  return tauriInvoke('whatsapp_gateway_send', { phone, text });
+}
+
+export async function waWebhookTest(): Promise<{ ok: boolean; status?: number; error?: string }> {
+  return tauriInvoke('whatsapp_webhook_test');
+}
+
+export async function waGetSuggestions(
+  message: string,
+  customerName?: string,
+  hasFile = false,
+): Promise<string[]> {
+  if (!isDesktopApp()) {
+    return [
+      'Thanks for reaching out! Please send your file or order details here.',
+      'Please confirm how many copies you need and whether B&W or Color.',
+      'We will reply with the exact total and ready time shortly.',
+    ];
+  }
+  const res = await tauriInvoke<{ ok: boolean; suggestions: string[] }>('whatsapp_get_suggestions', {
+    message,
+    customerName: customerName ?? null,
+    hasFile,
+  });
+  return res.suggestions ?? [];
+}
+
+export async function waAcceptDownload(downloadId: string): Promise<void> {
+  await tauriInvoke('whatsapp_accept_download', { downloadId });
+}
+
+export async function waRejectDownload(downloadId: string): Promise<void> {
+  await tauriInvoke('whatsapp_reject_download', { downloadId });
+}
+
+export async function waUpdateDownloadPolicy(
+  policy: DownloadPolicy,
+  maxAutoMb = 10,
+): Promise<void> {
+  await tauriInvoke('whatsapp_update_download_policy', { policy, maxAutoMb });
+}
+
+// --- Advanced AI Copilot Rust Vault Proxy ---
+
+export async function desktopAiCopilotChat(input: {
+  provider: 'gemini' | 'openai' | 'anthropic' | 'openrouter' | 'ollama';
+  model?: string;
+  systemPrompt: string;
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+}): Promise<{ ok: boolean; provider: string; model: string; reply: string }> {
+  return tauriInvoke('ai_copilot_chat', {
+    provider: input.provider,
+    model: input.model ?? null,
+    systemPrompt: input.systemPrompt,
+    messages: input.messages,
+  });
 }
 
 export function reprintHtmlSnapshot(html: string): void {

@@ -20,7 +20,7 @@ function getSystemPreference(): 'light' | 'dark' {
 }
 
 function readStoredTheme(): ThemeMode {
-  if (typeof window === 'undefined') return 'system';
+  if (typeof window === 'undefined') return 'dark';
   try {
     const val = window.localStorage.getItem(THEME_LOCAL_STORAGE_KEY);
     if (val === 'light' || val === 'dark' || val === 'system') {
@@ -29,7 +29,7 @@ function readStoredTheme(): ThemeMode {
   } catch {
     // ignore
   }
-  return 'system';
+  return 'dark';
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {

@@ -6,6 +6,7 @@ import { ShopProvider } from './context/ShopContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { CustomersPage } from './pages/CustomersPage';
 import { HomePage } from './pages/HomePage';
+import { SecurityPage } from './pages/SecurityPage';
 import { ShopPage } from './pages/ShopPage';
 import { SuitePage } from './pages/SuitePage';
 import { ToolPage } from './pages/ToolPage';
@@ -28,6 +29,7 @@ export function App() {
                   <Route path="/shop" element={<ShopPage />} />
                   <Route path="/customers" element={<CustomersPage />} />
                   <Route path="/whatsapp" element={<WhatsAppPage />} />
+                  <Route path="/security" element={<SecurityPage />} />
                 </Route>
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>

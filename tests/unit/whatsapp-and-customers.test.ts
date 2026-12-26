@@ -4,7 +4,8 @@ import {
   parsePageList,
   parsePrintOrder,
 } from '../../whatsapp-bridge/src/printParser';
-import { generateLocalShopReply } from '../../whatsapp-bridge/src/shopAiEngine';
+import { generateLocalShopReply, generateSmartSuggestions } from '../../whatsapp-bridge/src/shopAiEngine';
+import { runAdvancedShopCopilot } from '../../src/lib/assistant';
 import type { ShopContext } from '../../whatsapp-bridge/src/types';
 
 const TEST_CONTEXT: ShopContext = {
@@ -122,5 +123,51 @@ describe('Shop AI Context Grounded Reply Engine', () => {
     expect(unknown.matchedIntent).toBe('fallback_owner');
     expect(unknown.needsOwner).toBe(true);
     expect(unknown.replyText).toContain('Ibrahim');
+  });
+
+  it('always returns 3 unique smart suggestions across Bangla, Banglish, English, and file-only messages', () => {
+    const cases = [
+      { msg: 'Assalamu Alaikum', opts: { matchedIntent: 'greeting' } },
+      { msg: 'ভাই এই পিডিএফ প্রিন্ট করে দিবেন?', opts: { hasFile: true, orderSummary: '4p x 3 B&W', estimatedCostBdt: 36 } },
+      { msg: 'Do you do e-passport apply?', opts: { matchedIntent: 'service_disabled' } },
+      { msg: '', opts: { hasFile: true } },
+      { msg: 'Random unknown inquiry 123', opts: { matchedIntent: 'fallback_owner' } },
+    ];
+    for (const c of cases) {
+      const sug = generateSmartSuggestions(c.msg, TEST_CONTEXT, c.opts);
+      expect(sug).toHaveLength(3);
+      expect(new Set(sug).size).toBe(3);
+      for (const s of sug) {
+        expect(s.trim().length).toBeGreaterThan(10);
+      }
+    }
+  });
+});
+
+describe('Advanced Shop AI Copilot Commands', () => {
+  it('calculates instant /price quotes and builds /draft, /workflow, and /security responses offline', () => {
+    const price = runAdvancedShopCopilot({
+      query: '/price 10 bw pages 2 copies',
+      shopContext: {
+        ...TEST_CONTEXT,
+        services: TEST_CONTEXT.services.map((s) => ({ ...s, notes: '' })),
+        apiKey: '',
+        model: '',
+        ollamaUrl: '',
+        autoReplyOnAccept: true,
+        paymentNumbers: { bkash: '01711223344', nagad: '', rocket: '' },
+      },
+    });
+    expect(price.command).toBe('price');
+    expect(price.reply).toContain('BDT 60');
+    expect(price.draftMessage).toContain('BDT 60');
+
+    const wf = runAdvancedShopCopilot({ query: '/workflow govt job' });
+    expect(wf.command).toBe('workflow');
+    expect(wf.recommendations.length).toBeGreaterThanOrEqual(3);
+
+    const sec = runAdvancedShopCopilot({ query: '/security' });
+    expect(sec.command).toBe('security');
+    expect(sec.reply).toContain('AES-256-GCM');
   });
 });

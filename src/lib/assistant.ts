@@ -4,6 +4,7 @@ import type {
   AssistantRequest,
   AssistantResponse,
 } from '../types/api';
+import type { CustomerIndexEntry, ShopContextData } from './desktop';
 import type { ToolMeta } from '../types/tool';
 
 const INTENT_SYNONYMS: Array<{ patterns: string[]; boostTools: string[]; hint: string }> = [
@@ -81,10 +82,12 @@ const INTENT_SYNONYMS: Array<{ patterns: string[]; boostTools: string[]; hint: s
   },
 ];
 
-function scoreTool(tool: ToolMeta, tokens: string[], rawQuery: string, shopMode?: boolean): {
-  score: number;
-  reason: string;
-} {
+function scoreTool(
+  tool: ToolMeta,
+  tokens: string[],
+  rawQuery: string,
+  shopMode?: boolean,
+): { score: number; reason: string } {
   let score = 0;
   const reasons: string[] = [];
   const titleLower = tool.title.toLowerCase();
@@ -146,7 +149,7 @@ export function findToolsOffline(request: AssistantRequest): AssistantResponse {
       ok: true,
       mode: 'rule-based',
       reply:
-        'Describe what you want to do (for example: "print 4R passport photo", "compress PDF to 100KB", "convert Banglish", or "check courier fraud") and I will recommend the best free tools.',
+        'Describe what you need or run a quick command: /price 10 bw pages 2 copies, /find 017..., /draft order ready, /workflow govt job, or /security.',
       recommendations: defaults.map((t, idx) => ({
         id: t.id,
         title: t.title,
@@ -182,7 +185,7 @@ export function findToolsOffline(request: AssistantRequest): AssistantResponse {
     return {
       ok: true,
       mode: 'rule-based',
-      reply: `No direct tool match found for "${request.query.trim()}". Try keywords like "passport", "NID", "PDF merge", "Avro", "background", "CV", "cash memo", or "QR".`,
+      reply: `No direct tool match found for "${request.query.trim()}". Try /price, /find, /draft, /workflow, or keywords like "passport", "NID", "PDF merge", "Avro", "CV", or "cash memo".`,
       recommendations: TOOLS.filter((t) => t.pinDefault)
         .slice(0, 4)
         .map((t) => ({
@@ -203,5 +206,220 @@ export function findToolsOffline(request: AssistantRequest): AssistantResponse {
     mode: 'rule-based',
     reply: `Top match for "${request.query.trim()}" is ${top.title} (${top.executionMode === 'online' ? 'Online Required' : 'Offline Ready'}). Here are the best matching tools:`,
     recommendations: scored,
+  };
+}
+
+export interface CopilotResult {
+  reply: string;
+  recommendations: AssistantRecommendation[];
+  matchedCustomers: CustomerIndexEntry[];
+  actionLinks: Array<{ label: string; to: string }>;
+  command: 'price' | 'find' | 'draft' | 'workflow' | 'security' | 'clear' | 'tools';
+  draftMessage?: string;
+}
+
+function parseFirstNumber(text: string, regex: RegExp, fallback = 1): number {
+  const m = regex.exec(text);
+  if (!m) return fallback;
+  const val = Number(m[1]);
+  return Number.isFinite(val) && val > 0 ? val : fallback;
+}
+
+function extractRate(priceStr: string, fallback: number): number {
+  const m = /(\d+(?:\.\d+)?)/.exec(priceStr);
+  return m ? Number(m[1]) : fallback;
+}
+
+export function runAdvancedShopCopilot(input: {
+  query: string;
+  currentToolId?: string;
+  shopMode?: boolean;
+  shopContext?: ShopContextData | null;
+  customers?: CustomerIndexEntry[];
+  activeCustomer?: CustomerIndexEntry | null;
+}): CopilotResult {
+  const raw = (input.query || '').trim();
+  const lower = raw.toLowerCase();
+  const ctx = input.shopContext;
+  const customers = input.customers ?? [];
+
+  if (lower === '/clear' || lower === 'clear chat') {
+    return {
+      reply: 'Chat history cleared. Ready for your next counter request!',
+      recommendations: [],
+      matchedCustomers: [],
+      actionLinks: [],
+      command: 'clear',
+    };
+  }
+
+  // /security command
+  if (lower.startsWith('/security') || /\b(encrypt|vault|pin lock|security status)\b/.test(lower)) {
+    return {
+      reply:
+        'Security Vault uses AES-256-GCM authenticated encryption with Argon2id key derivation. API tokens live inside shop-vault.enc, sensitive customer files can be encrypted as .twienc, and the localhost WhatsApp bridge enforces timing-safe auth, loopback-only host/origin checks, rate limits, and HMAC-SHA256 webhooks.',
+      recommendations: [],
+      matchedCustomers: [],
+      actionLinks: [{ label: 'Open Security Vault', to: '/security' }],
+      command: 'security',
+    };
+  }
+
+  // /price calculator command
+  if (lower.startsWith('/price') || /\b(quote|calculate cost|how much|total bill|price for)\b/.test(lower)) {
+    const pages = parseFirstNumber(
+      lower,
+      /(?:^|\s)(\d+)\s*(?:(?:bw|b&w|black\s*(?:&|and)?\s*white|color|colour|a4|legal|rongin|sadakalo)\s+)*(?:page|pages|pg|pata)/,
+      1,
+    );
+    const copies = parseFirstNumber(lower, /(\d+)\s*(?:copy|copies|cop)/, 1);
+    const isColor = /\b(color|colour|rongin)\b/.test(lower);
+    const isPassport = /\b(passport|photo|stamp)\b/.test(lower);
+    const isCv = /\b(cv|resume|biodata)\b/.test(lower);
+
+    const bwRate = extractRate(
+      ctx?.services.find((s) => s.id === 'bw-print')?.price ?? 'BDT 3',
+      3,
+    );
+    const colorRate = extractRate(
+      ctx?.services.find((s) => s.id === 'color-print')?.price ?? 'BDT 10',
+      10,
+    );
+    const passportRate = extractRate(
+      ctx?.services.find((s) => s.id === 'passport-photo')?.price ?? 'BDT 50',
+      50,
+    );
+    const cvRate = extractRate(
+      ctx?.services.find((s) => s.id === 'cv-compose')?.price ?? 'BDT 80',
+      80,
+    );
+
+    const lines: string[] = [];
+    let total = 0;
+    if (isPassport) {
+      const sets = Math.max(1, Math.ceil(copies / 4));
+      const sub = sets * passportRate;
+      total += sub;
+      lines.push(`Passport Photo (${sets} sheet(s) x BDT ${passportRate}) = BDT ${sub}`);
+    } else if (isCv) {
+      const sub = cvRate * copies;
+      total += sub;
+      lines.push(`CV Compose & Print (${copies} x BDT ${cvRate}) = BDT ${sub}`);
+    } else {
+      const rate = isColor ? colorRate : bwRate;
+      const sub = pages * copies * rate;
+      total += sub;
+      lines.push(
+        `${isColor ? 'Color' : 'B&W'} Print (${pages} page(s) x ${copies} copy/copies x BDT ${rate}) = BDT ${sub}`,
+      );
+    }
+
+    const shopName = ctx?.shopName || 'our shop';
+    const draft = `Hi! Your estimated bill at ${shopName} is BDT ${total} (${lines.join('; ')}). Reply to confirm!`;
+    return {
+      reply: `Instant Quote:\n- ${lines.join('\n- ')}\nTotal Estimate: BDT ${total}`,
+      recommendations: [
+        {
+          id: 'shop-cash-memo',
+          title: 'Shop Cash Memo & POS Receipt',
+          slug: 'shop-cash-memo',
+          suite: 'studio',
+          executionMode: 'offline',
+          score: 99,
+          reason: 'Print a thermal/A4 receipt for this quote',
+        },
+      ],
+      matchedCustomers: [],
+      actionLinks: [{ label: 'Open WhatsApp Hub', to: '/whatsapp' }],
+      command: 'price',
+      draftMessage: draft,
+    };
+  }
+
+  // /find customer lookup
+  if (lower.startsWith('/find') || /\b(find customer|search customer|customer folder)\b/.test(lower)) {
+    const term = raw.replace(/^\/find\s*/i, '').replace(/^(find|search)\s+customer\s*/i, '').trim().toLowerCase();
+    const matches = customers
+      .filter((c) => !term || c.name.toLowerCase().includes(term) || c.phone.includes(term.replace(/\D/g, '')))
+      .slice(0, 5);
+    return {
+      reply:
+        matches.length > 0
+          ? `Found ${matches.length} matching customer profile(s)${term ? ` for "${term}"` : ''}:`
+          : `No saved customer matched "${term}". You can create a new customer folder in Customers & Files.`,
+      recommendations: [],
+      matchedCustomers: matches,
+      actionLinks: [{ label: 'Open Customer Archive', to: '/customers' }],
+      command: 'find',
+    };
+  }
+
+  // /draft ready-to-send customer message
+  if (lower.startsWith('/draft') || /\b(draft reply|write message|whatsapp draft)\b/.test(lower)) {
+    const shop = ctx?.shopName || 'Tech With Ibrahim Studio';
+    const phone = ctx?.phone || 'our shop number';
+    const bkash = ctx?.paymentNumbers.bkash;
+    let draft = '';
+    if (lower.includes('pay') || lower.includes('bkash') || lower.includes('due')) {
+      draft = `Hello from ${shop}! Your order is complete. Please clear payment via ${bkash ? `bKash: ${bkash}` : `cash at the counter`}. Call ${phone} if you have any questions.`;
+    } else if (lower.includes('not available') || lower.includes('unavailable') || lower.includes('sorry')) {
+      draft = `Sorry, that service is currently unavailable at ${shop}. Please let us know if you need printing, photocopy, passport photos, or CV services. Call: ${phone}.`;
+    } else {
+      draft = `Hello! Your order at ${shop} is ready for pickup. Shop hours: ${ctx?.openingHours || '9:00 AM - 10:00 PM'}. Address: ${ctx?.address || 'visit our counter'}.`;
+    }
+    return {
+      reply: `Ready-to-send WhatsApp draft:\n"${draft}"`,
+      recommendations: [],
+      matchedCustomers: [],
+      actionLinks: [{ label: 'Open WhatsApp Hub', to: '/whatsapp' }],
+      command: 'draft',
+      draftMessage: draft,
+    };
+  }
+
+  // /workflow multi-step checklist
+  if (lower.startsWith('/workflow') || /\b(checklist|workflow|step by step)\b/.test(lower)) {
+    let ids = ['photo-print-sheet', 'id-print-studio', 'shop-cash-memo'];
+    let label = 'Daily Studio Counter Workflow';
+    if (lower.includes('job') || lower.includes('govt') || lower.includes('teletalk')) {
+      ids = ['img-bg-remover', 'govt-job-pack', 'bd-govt-job-photo-resizer', 'shop-cash-memo'];
+      label = 'BD Govt Job Application Checklist';
+    } else if (lower.includes('nid') || lower.includes('scan') || lower.includes('pdf')) {
+      ids = ['document-scanner', 'toner-saver-enhancer', 'nid-to-pdf', 'pdf-compressor'];
+      label = 'Clean NID Scan & Print Pack';
+    }
+    const recs: AssistantRecommendation[] = ids
+      .map((id) => TOOLS.find((t) => t.id === id))
+      .filter((t): t is ToolMeta => Boolean(t))
+      .map((t, i) => ({
+        id: t.id,
+        title: t.title,
+        slug: t.slug,
+        suite: t.suite,
+        executionMode: t.executionMode,
+        score: 100 - i * 5,
+        reason: `Step ${i + 1} in ${label}`,
+      }));
+    return {
+      reply: `${label} — click each tool in order to complete the job smoothly:`,
+      recommendations: recs,
+      matchedCustomers: [],
+      actionLinks: [],
+      command: 'workflow',
+    };
+  }
+
+  // Fallback to smart offline tool finder
+  const toolRes = findToolsOffline({
+    query: raw,
+    currentToolId: input.currentToolId,
+    shopMode: input.shopMode,
+  });
+  return {
+    reply: toolRes.reply,
+    recommendations: toolRes.recommendations,
+    matchedCustomers: [],
+    actionLinks: [],
+    command: 'tools',
   };
 }

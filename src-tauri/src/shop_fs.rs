@@ -409,6 +409,17 @@ fn guess_mime(file_name: &str) -> String {
     .to_string()
 }
 
+pub fn strip_extended_prefix(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
 pub fn ensure_safe_child_path(base: &Path, candidate: &Path) -> Result<PathBuf, String> {
     if candidate
         .components()
@@ -416,12 +427,16 @@ pub fn ensure_safe_child_path(base: &Path, candidate: &Path) -> Result<PathBuf, 
     {
         return Err("Path traversal is not allowed".to_string());
     }
-    let base_canon = base
-        .canonicalize()
-        .map_err(|e| format!("Failed to resolve base directory: {e}"))?;
-    let cand_canon = candidate
-        .canonicalize()
-        .map_err(|e| format!("Failed to resolve target path: {e}"))?;
+    let base_canon = strip_extended_prefix(
+        &base
+            .canonicalize()
+            .map_err(|e| format!("Failed to resolve base directory: {e}"))?,
+    );
+    let cand_canon = strip_extended_prefix(
+        &candidate
+            .canonicalize()
+            .map_err(|e| format!("Failed to resolve target path: {e}"))?,
+    );
     if !cand_canon.starts_with(&base_canon) {
         return Err("Access outside shop workspace is blocked".to_string());
     }
@@ -495,7 +510,7 @@ fn read_pointer_config(app: &AppHandle) -> ShopConfig {
 
 pub fn resolve_workspace_root(app: &AppHandle) -> Result<PathBuf, String> {
     let cfg = read_pointer_config(app);
-    let root = PathBuf::from(&cfg.workspace_path);
+    let root = strip_extended_prefix(&PathBuf::from(&cfg.workspace_path));
     init_workspace_dirs(&root)?;
     Ok(root)
 }
@@ -1188,7 +1203,7 @@ pub fn get_shop_workspace(app: AppHandle) -> Result<WorkspaceInfo, String> {
 
 #[tauri::command]
 pub fn set_shop_workspace(app: AppHandle, path: String) -> Result<WorkspaceInfo, String> {
-    let new_root = PathBuf::from(path.trim());
+    let new_root = strip_extended_prefix(&PathBuf::from(path.trim()));
     if new_root.as_os_str().is_empty() {
         return Err("Workspace path cannot be empty".to_string());
     }
@@ -1221,7 +1236,7 @@ pub fn complete_shop_onboarding(
     if let Some(ref custom_path) = input.workspace_path {
         let trimmed = custom_path.trim();
         if !trimmed.is_empty() {
-            root = PathBuf::from(trimmed);
+            root = strip_extended_prefix(&PathBuf::from(trimmed));
         }
     }
     init_workspace_dirs(&root)?;
@@ -1486,9 +1501,11 @@ pub fn get_shop_context(app: AppHandle) -> Result<ShopContext, String> {
 }
 
 #[tauri::command]
-pub fn save_shop_context(app: AppHandle, context: ShopContext) -> Result<ShopContext, String> {
+pub fn save_shop_context(app: AppHandle, mut context: ShopContext) -> Result<ShopContext, String> {
     let root = resolve_workspace_root(&app)?;
     let path = root.join(CONTEXT_FILE_NAME);
+    // Keep plaintext API keys out of shop-context.json; secrets belong in AES-256-GCM shop-vault.enc
+    context.api_key = String::new();
     write_json_atomic(&path, &context)?;
     Ok(context)
 }
@@ -1508,6 +1525,22 @@ pub fn send_desktop_notification(app: AppHandle, title: String, body: String) ->
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn test_strip_extended_prefix() {
+        assert_eq!(
+            strip_extended_prefix(Path::new(r"\\?\C:\Users\Shop\bridge.cjs")),
+            PathBuf::from(r"C:\Users\Shop\bridge.cjs")
+        );
+        assert_eq!(
+            strip_extended_prefix(Path::new(r"\\?\UNC\srv\share\folder\a.pdf")),
+            PathBuf::from(r"\\srv\share\folder\a.pdf")
+        );
+        assert_eq!(
+            strip_extended_prefix(Path::new(r"C:\Normal\Path")),
+            PathBuf::from(r"C:\Normal\Path")
+        );
+    }
 
     #[test]
     fn sanitizes_windows_folder_names_and_reserved() {

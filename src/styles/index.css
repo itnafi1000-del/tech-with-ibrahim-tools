@@ -11,24 +11,85 @@
 html,
 body {
   font-family: var(--font-sans);
-  background-color: #f5f5f5;
-  color: #0a0a0a;
+  background-color: #f4f5fa;
+  color: #111322;
 }
 
 html.dark,
 html.dark body {
-  background-color: #000000;
-  color: #fafafa;
+  background-color: #09090e;
+  color: #f4f5fb;
 }
 
 .font-bangla {
   font-family: var(--font-bangla);
 }
 
-/* Crisp monochrome scrollbars */
+/* Cloud UI inspired surfaces & electric violet glow accents */
+.cloud-sidebar-glow {
+  background: linear-gradient(180deg, #f8f7ff 0%, #ffffff 42%, #f9fafb 100%);
+}
+
+html.dark .cloud-sidebar-glow {
+  background:
+    radial-gradient(circle at 18% 8%, rgba(108, 92, 231, 0.28), transparent 46%),
+    radial-gradient(circle at 80% 92%, rgba(91, 66, 243, 0.14), transparent 52%),
+    #0e0d16;
+}
+
+.cloud-rail-surface {
+  background-color: #f0f1f8;
+}
+
+html.dark .cloud-rail-surface {
+  background-color: #07070c;
+}
+
+.cloud-canvas-glow {
+  background-color: #f4f5fa;
+}
+
+html.dark .cloud-canvas-glow {
+  background:
+    radial-gradient(circle at 72% 4%, rgba(99, 85, 245, 0.10), transparent 36%),
+    #0a0a0f;
+}
+
+.cloud-glass-card {
+  background-color: rgba(255, 255, 255, 0.96);
+  border: 1px solid #e4e6f2;
+  box-shadow: 0 4px 20px -10px rgba(17, 19, 34, 0.08);
+}
+
+html.dark .cloud-glass-card {
+  background: linear-gradient(180deg, rgba(22, 22, 33, 0.92) 0%, rgba(15, 15, 23, 0.96) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.7);
+}
+
+.cloud-pill-active {
+  background: linear-gradient(90deg, #6355f5 0%, #8b77ff 100%);
+  color: #ffffff !important;
+  box-shadow: 0 8px 24px -6px rgba(111, 92, 255, 0.6);
+}
+
+.cloud-progress-fill {
+  background: linear-gradient(90deg, #5e50f2 0%, #a28eff 100%);
+  box-shadow: 0 0 12px rgba(111, 92, 255, 0.55);
+}
+
+.cloud-folder-featured {
+  background:
+    radial-gradient(circle at 85% 20%, rgba(162, 142, 255, 0.45), transparent 55%),
+    linear-gradient(145deg, #4f42d4 0%, #2a2166 100%);
+  border: 1px solid rgba(162, 142, 255, 0.38);
+  box-shadow: 0 16px 34px -16px rgba(99, 85, 245, 0.6);
+}
+
+/* Crisp scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
@@ -36,18 +97,18 @@ html.dark body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(115, 115, 115, 0.45);
+  background: rgba(100, 106, 132, 0.35);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(82, 82, 82, 0.8);
+  background: rgba(99, 85, 245, 0.65);
 }
 
 html.dark ::-webkit-scrollbar-thumb {
-  background: rgba(163, 163, 163, 0.35);
+  background: rgba(148, 152, 180, 0.28);
 }
 
 html.dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(212, 212, 212, 0.65);
+  background: rgba(139, 119, 255, 0.65);
 }
