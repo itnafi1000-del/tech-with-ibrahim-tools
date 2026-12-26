@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CornerDownLeft, Search, X } from 'lucide-react';
+import { CornerDownLeft, Globe, Search, X } from 'lucide-react';
+import { getAllBdPortals } from '../data/bdPortals';
 import { SUITE_BY_ID, TOOLS } from '../data/tools';
 import { ConnectivityBadge } from './ConnectivityBadge';
 import { ToolIcon } from './ToolIcon';
+
+type SearchHit =
+  | { kind: 'tool'; id: string; slug: string; title: string; subtitle: string; icon: string; mode: (typeof TOOLS)[number]['executionMode']; requiresWasmPack?: boolean }
+  | { kind: 'portal'; id: string; slug: string; title: string; subtitle: string; category: string; url: string };
 
 interface GlobalSearchProps {
   open: boolean;
@@ -72,13 +77,35 @@ export function GlobalSearch({ open, onOpenChange }: GlobalSearchProps) {
     }
   }, [open]);
 
-  const results = useMemo(() => {
+  const results = useMemo<SearchHit[]>(() => {
     const q = query.trim().toLowerCase();
+    const allPortals = getAllBdPortals();
+
     if (!q) {
-      return TOOLS.slice(0, 12);
+      const topTools: SearchHit[] = TOOLS.slice(0, 8).map((tool) => ({
+        kind: 'tool',
+        id: tool.id,
+        slug: tool.slug,
+        title: tool.title,
+        subtitle: `${SUITE_BY_ID[tool.suite]?.title ?? ''} — ${tool.description}`,
+        icon: tool.icon,
+        mode: tool.executionMode,
+        requiresWasmPack: tool.requiresWasmPack,
+      }));
+      const topPortals: SearchHit[] = allPortals.slice(0, 4).map((p) => ({
+        kind: 'portal',
+        id: `portal:${p.slug}`,
+        slug: p.slug,
+        title: p.name,
+        subtitle: `${p.category.toUpperCase()} — ${p.officialUrl}`,
+        category: p.category,
+        url: p.officialUrl,
+      }));
+      return [...topTools, ...topPortals];
     }
+
     const tokens = q.split(/\s+/).filter(Boolean);
-    return TOOLS.filter((tool) => {
+    const matchingTools: SearchHit[] = TOOLS.filter((tool) => {
       const haystack = [
         tool.id,
         tool.title,
@@ -90,7 +117,46 @@ export function GlobalSearch({ open, onOpenChange }: GlobalSearchProps) {
         .join(' ')
         .toLowerCase();
       return tokens.every((tok) => haystack.includes(tok));
-    }).slice(0, 15);
+    })
+      .slice(0, 10)
+      .map((tool) => ({
+        kind: 'tool',
+        id: tool.id,
+        slug: tool.slug,
+        title: tool.title,
+        subtitle: `${SUITE_BY_ID[tool.suite]?.title ?? ''} — ${tool.description}`,
+        icon: tool.icon,
+        mode: tool.executionMode,
+        requiresWasmPack: tool.requiresWasmPack,
+      }));
+
+    const matchingPortals: SearchHit[] = allPortals
+      .filter((p) => {
+        const hay = [
+          p.name,
+          p.shortName,
+          p.summary,
+          p.officialUrl,
+          p.category,
+          ...p.keywords,
+          ...p.requiredDocuments,
+        ]
+          .join(' ')
+          .toLowerCase();
+        return tokens.every((tok) => hay.includes(tok));
+      })
+      .slice(0, 8)
+      .map((p) => ({
+        kind: 'portal',
+        id: `portal:${p.slug}`,
+        slug: p.slug,
+        title: p.name,
+        subtitle: `${p.category.toUpperCase()} — ${p.officialUrl}`,
+        category: p.category,
+        url: p.officialUrl,
+      }));
+
+    return [...matchingTools, ...matchingPortals].slice(0, 15);
   }, [query]);
 
   useEffect(() => {
@@ -99,9 +165,13 @@ export function GlobalSearch({ open, onOpenChange }: GlobalSearchProps) {
 
   if (!open) return null;
 
-  const selectTool = (slug: string) => {
+  const selectHit = (hit: SearchHit) => {
     onOpenChange(false);
-    navigate(`/tools/${slug}`);
+    if (hit.kind === 'portal') {
+      navigate(`/bd-portal/${hit.slug}`);
+    } else {
+      navigate(`/tools/${hit.slug}`);
+    }
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -119,7 +189,7 @@ export function GlobalSearch({ open, onOpenChange }: GlobalSearchProps) {
       );
     } else if (e.key === 'Enter' && results[selectedIndex]) {
       e.preventDefault();
-      selectTool(results[selectedIndex].slug);
+      selectHit(results[selectedIndex]);
     }
   };
 
@@ -145,7 +215,7 @@ export function GlobalSearch({ open, onOpenChange }: GlobalSearchProps) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleInputKeyDown}
-            placeholder="Search all 71 tools by name, task, or keyword (e.g., passport, PDF, Avro, NID)..."
+            placeholder="Search 71 tools & 34+ BD websites (e.g., passport, teletalk, vorti, PDF, Avro, NID)..."
             className="w-full bg-transparent text-sm text-slate-900 placeholder-slate-400 focus:outline-none dark:text-slate-100"
             aria-label="Search tools"
           />
@@ -167,13 +237,13 @@ export function GlobalSearch({ open, onOpenChange }: GlobalSearchProps) {
             </div>
           ) : (
             <ul className="space-y-1">
-              {results.map((tool, idx) => {
+              {results.map((hit, idx) => {
                 const active = idx === selectedIndex;
                 return (
-                  <li key={tool.id}>
+                  <li key={hit.id}>
                     <button
                       type="button"
-                      onClick={() => selectTool(tool.slug)}
+                      onClick={() => selectHit(hit)}
                       onMouseEnter={() => setSelectedIndex(idx)}
                       className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition ${
                         active
@@ -182,24 +252,40 @@ export function GlobalSearch({ open, onOpenChange }: GlobalSearchProps) {
                       }`}
                     >
                       <div className="flex min-w-0 items-center gap-3">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-indigo-600 dark:bg-slate-800 dark:text-indigo-400">
-                          <ToolIcon name={tool.icon} className="h-4 w-4" />
+                        <div
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                            hit.kind === 'portal'
+                              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                              : 'bg-slate-100 text-indigo-600 dark:bg-slate-800 dark:text-indigo-400'
+                          }`}
+                        >
+                          {hit.kind === 'portal' ? (
+                            <Globe className="h-4 w-4" />
+                          ) : (
+                            <ToolIcon name={hit.icon} className="h-4 w-4" />
+                          )}
                         </div>
                         <div className="min-w-0">
                           <div className="truncate text-sm font-semibold">
-                            {tool.title}
+                            {hit.title}
                           </div>
                           <div className="truncate text-xs text-slate-500 dark:text-slate-400">
-                            {SUITE_BY_ID[tool.suite]?.title} — {tool.description}
+                            {hit.subtitle}
                           </div>
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
-                        <ConnectivityBadge
-                          mode={tool.executionMode}
-                          requiresWasmPack={tool.requiresWasmPack}
-                          compact
-                        />
+                        {hit.kind === 'portal' ? (
+                          <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200">
+                            BD Portal
+                          </span>
+                        ) : (
+                          <ConnectivityBadge
+                            mode={hit.mode}
+                            requiresWasmPack={hit.requiresWasmPack}
+                            compact
+                          />
+                        )}
                         {active ? (
                           <CornerDownLeft
                             className="h-3.5 w-3.5 text-indigo-500"

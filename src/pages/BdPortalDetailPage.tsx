@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -13,7 +13,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useCustomer } from '../context/CustomerContext';
-import { getBdPortalBySlug } from '../data/bdPortals';
+import { getAllBdPortals, getAnyBdPortalBySlug } from '../data/bdPortals';
 import { TOOLS } from '../data/tools';
 import {
   desktopGetCustomerDetail,
@@ -36,7 +36,9 @@ function fileToBase64(file: File): Promise<string> {
 
 export function BdPortalDetailPage() {
   const { slug = '' } = useParams();
-  const portal = useMemo(() => getBdPortalBySlug(slug), [slug]);
+  const navigate = useNavigate();
+  const allPortals = useMemo(() => getAllBdPortals(), []);
+  const portal = useMemo(() => getAnyBdPortalBySlug(slug), [slug]);
   const { customers, activeCustomer, selectCustomer, refreshCustomers } = useCustomer();
 
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(activeCustomer?.id ?? '');
@@ -191,6 +193,18 @@ export function BdPortalDetailPage() {
           <span>All BD Portals</span>
         </Link>
         <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={portal.slug}
+            onChange={(e) => navigate(`/bd-portal/${e.target.value}`)}
+            aria-label="Switch Website Guide"
+            className="max-w-[260px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-950 focus:border-indigo-500 focus:outline-none dark:border-white/15 dark:bg-[#141422] dark:text-white"
+          >
+            {allPortals.map((p) => (
+              <option key={p.slug} value={p.slug}>
+                {p.shortName} ({p.category})
+              </option>
+            ))}
+          </select>
           <a
             href={portal.officialUrl}
             target="_blank"

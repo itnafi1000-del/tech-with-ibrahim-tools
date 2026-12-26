@@ -1,10 +1,12 @@
 import {
   Bot,
   Download,
+  Globe,
   HardDrive,
   Menu,
   Monitor,
   Moon,
+  Printer,
   Search,
   Settings,
   ShieldCheck,
@@ -13,7 +15,7 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useCustomer } from '../../context/CustomerContext';
 import { useNetwork } from '../../context/NetworkContext';
 import { useShop } from '../../context/ShopContext';
@@ -47,6 +49,9 @@ export function Header({
   const { theme, cycleTheme } = useTheme();
   const { shopModeEnabled, toggleShopMode } = useShop();
   const { workspace } = useCustomer();
+  const location = useLocation();
+  const onBdPortal = location.pathname.startsWith('/bd-portal');
+  const onPrintCenter = location.pathname.startsWith('/print-center');
 
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
   const themeLabel =
@@ -139,6 +144,32 @@ export function Header({
               <span className="hidden sm:inline">v{updateAvailableVersion}</span>
             </button>
           ) : null}
+
+          <Link
+            to="/bd-portal"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+              onBdPortal
+                ? 'cloud-pill-active border-transparent'
+                : 'border-amber-500/40 bg-amber-500/10 text-amber-800 hover:bg-amber-500/20 dark:text-amber-200'
+            }`}
+            title="All Bangladesh Websites & Application Guides"
+          >
+            <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>BD Websites</span>
+          </Link>
+
+          <Link
+            to="/print-center"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+              onPrintCenter
+                ? 'cloud-pill-active border-transparent'
+                : 'border-sky-500/35 bg-sky-500/10 text-sky-800 hover:bg-sky-500/20 dark:text-sky-200'
+            }`}
+            title="Print Tokens, Live Scanner & Drivers"
+          >
+            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Print &amp; Scan</span>
+          </Link>
 
           <Link
             to="/security"

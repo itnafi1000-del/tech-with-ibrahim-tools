@@ -24,6 +24,7 @@ export interface BdPortalItem {
   formFields: BdPortalFormField[];
   relatedToolSlugs: string[];
   notes?: string;
+  isCustom?: boolean;
 }
 
 export const BD_PORTAL_CATEGORIES: Array<{
@@ -1103,4 +1104,126 @@ export function searchBdPortals(
 
 export function getBdPortalBySlug(slug: string): BdPortalItem | undefined {
   return BD_PORTALS.find((p) => p.slug === slug);
+}
+
+const CUSTOM_PORTALS_KEY = 'twi:bd-custom-portals';
+
+export interface CustomBdPortalInput {
+  name: string;
+  category: BdPortalCategory;
+  officialUrl: string;
+  summary?: string;
+  feeRange?: string;
+  photoSpec?: string;
+  signatureSpec?: string;
+  requiredDocuments?: string[];
+}
+
+export function loadCustomBdPortals(): BdPortalItem[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(CUSTOM_PORTALS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (item): item is BdPortalItem =>
+            Boolean(item && typeof item.slug === 'string' && typeof item.name === 'string' && typeof item.officialUrl === 'string'),
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function getAllBdPortals(): BdPortalItem[] {
+  return [...loadCustomBdPortals(), ...BD_PORTALS];
+}
+
+export function saveCustomBdPortal(input: CustomBdPortalInput): BdPortalItem {
+  const cleanName = input.name.trim();
+  let cleanUrl = input.officialUrl.trim();
+  if (!/^https?:\/\//i.test(cleanUrl)) {
+    cleanUrl = `https://${cleanUrl}`;
+  }
+  const baseSlug = cleanName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 36) || 'website';
+  const existing = loadCustomBdPortals();
+  const slug = `custom-${baseSlug}-${Date.now().toString(36).slice(-4)}`;
+  const docs = (input.requiredDocuments ?? [])
+    .map((d) => d.trim())
+    .filter(Boolean);
+
+  const item: BdPortalItem = {
+    slug,
+    name: cleanName,
+    shortName: cleanName.slice(0, 22),
+    category: input.category,
+    officialUrl: cleanUrl,
+    summary: input.summary?.trim() || `Custom shop portal added for ${cleanName}.`,
+    keywords: [cleanName.toLowerCase(), input.category, 'custom'],
+    feeRange: input.feeRange?.trim() || 'Check official website',
+    paymentMethods: ['bKash', 'Nagad', 'Rocket', 'Bank'],
+    photoSpec: input.photoSpec?.trim() || 'Standard passport photo (300x300 px JPG) if requested.',
+    signatureSpec: input.signatureSpec?.trim() || 'Signature (300x80 px JPG) if requested.',
+    requiredDocuments: docs.length > 0 ? docs : ['NID / Birth Registration Certificate', 'Active mobile number for OTP'],
+    stepByStepGuide: [
+      `Open ${cleanUrl} in your browser.`,
+      'Collect and tick every required document in the checklist.',
+      'Save customer files into the Portal Staging Pack for instant Ctrl+V upload.',
+    ],
+    formFields: [
+      ...STD_NAME_PHONE,
+      { key: 'referenceId', label: 'Application / Reference ID', placeholder: 'Save after submit' },
+      { key: 'notes', label: 'Notes / Login Details', placeholder: 'Any extra portal info', source: 'notes' },
+    ],
+    relatedToolSlugs: ['passport-photo-maker', 'bd-govt-job-photo-resizer', 'pdf-merger'],
+    isCustom: true,
+  };
+
+  try {
+    localStorage.setItem(CUSTOM_PORTALS_KEY, JSON.stringify([item, ...existing]));
+  } catch {
+    // ignore storage errors
+  }
+  return item;
+}
+
+export function deleteCustomBdPortal(slug: string): void {
+  const next = loadCustomBdPortals().filter((p) => p.slug !== slug);
+  try {
+    localStorage.setItem(CUSTOM_PORTALS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getAnyBdPortalBySlug(slug: string): BdPortalItem | undefined {
+  return getAllBdPortals().find((p) => p.slug === slug);
+}
+
+export function searchAllBdPortals(
+  query: string,
+  category: BdPortalCategory | 'all' = 'all',
+): BdPortalItem[] {
+  const q = query.trim().toLowerCase();
+  return getAllBdPortals().filter((item) => {
+    if (category !== 'all' && item.category !== category) return false;
+    if (!q) return true;
+    const hay = [
+      item.name,
+      item.shortName,
+      item.summary,
+      item.officialUrl,
+      item.category,
+      ...item.keywords,
+      ...item.requiredDocuments,
+    ]
+      .join(' ')
+      .toLowerCase();
+    return q.split(/\s+/).every((part) => hay.includes(part));
+  });
 }

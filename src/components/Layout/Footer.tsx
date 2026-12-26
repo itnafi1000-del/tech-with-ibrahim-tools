@@ -6,7 +6,7 @@ export function Footer() {
       <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
         <div>
           <span className="font-semibold text-slate-900 dark:text-white">
-            Tech With Ibrahim Tools v1.3.1
+            Tech With Ibrahim Tools v1.3.2
           </span>{' '}
           — Free Shop OS, Offline-First Utility Suite &amp; AES-256 Encrypted Archive.
         </div>
