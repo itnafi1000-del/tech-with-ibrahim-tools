@@ -434,6 +434,52 @@ pub fn whatsapp_approve_print_job(
 }
 
 #[tauri::command]
+pub fn whatsapp_customer_confirm_job(
+    app: AppHandle,
+    state: State<BridgeProcessState>,
+    job_id: String,
+) -> Result<Value, String> {
+    bridge_request(
+        &app,
+        &state,
+        "POST",
+        &format!("/print-jobs/{job_id}/customer-confirm"),
+        Some(json!({})),
+    )
+}
+
+#[tauri::command]
+pub fn whatsapp_mark_job_printed(
+    app: AppHandle,
+    state: State<BridgeProcessState>,
+    job_id: String,
+    printer_name: Option<String>,
+) -> Result<Value, String> {
+    bridge_request(
+        &app,
+        &state,
+        "POST",
+        &format!("/print-jobs/{job_id}/mark-printed"),
+        Some(json!({ "printerName": printer_name })),
+    )
+}
+
+#[tauri::command]
+pub fn whatsapp_handover_job(
+    app: AppHandle,
+    state: State<BridgeProcessState>,
+    job_id: String,
+) -> Result<Value, String> {
+    bridge_request(
+        &app,
+        &state,
+        "POST",
+        &format!("/print-jobs/{job_id}/handover"),
+        Some(json!({})),
+    )
+}
+
+#[tauri::command]
 pub fn whatsapp_dismiss_print_job(
     app: AppHandle,
     state: State<BridgeProcessState>,

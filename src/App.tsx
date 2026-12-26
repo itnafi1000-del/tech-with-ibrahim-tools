@@ -4,8 +4,11 @@ import { CustomerProvider } from './context/CustomerContext';
 import { NetworkProvider } from './context/NetworkContext';
 import { ShopProvider } from './context/ShopContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { BdPortalDetailPage } from './pages/BdPortalDetailPage';
+import { BdPortalDirectoryPage } from './pages/BdPortalDirectoryPage';
 import { CustomersPage } from './pages/CustomersPage';
 import { HomePage } from './pages/HomePage';
+import { PrintCenterPage } from './pages/PrintCenterPage';
 import { SecurityPage } from './pages/SecurityPage';
 import { ShopPage } from './pages/ShopPage';
 import { SuitePage } from './pages/SuitePage';
@@ -29,6 +32,9 @@ export function App() {
                   <Route path="/shop" element={<ShopPage />} />
                   <Route path="/customers" element={<CustomersPage />} />
                   <Route path="/whatsapp" element={<WhatsAppPage />} />
+                  <Route path="/print-center" element={<PrintCenterPage />} />
+                  <Route path="/bd-portal" element={<BdPortalDirectoryPage />} />
+                  <Route path="/bd-portal/:slug" element={<BdPortalDetailPage />} />
                   <Route path="/security" element={<SecurityPage />} />
                 </Route>
                 <Route path="*" element={<Navigate to="/" replace />} />

@@ -11,8 +11,8 @@ use tauri::{AppHandle, Manager};
 const DEFAULT_SHOP_FOLDER_NAME: &str = "Tech With Ibrahim Shop";
 const CONFIG_FILE_NAME: &str = "shop-config.json";
 const CONTEXT_FILE_NAME: &str = "shop-context.json";
-const CUSTOMERS_INDEX_FILE: &str = "customers-index.json";
-const CUSTOMERS_DIR_NAME: &str = "Customers";
+pub(crate) const CUSTOMERS_INDEX_FILE: &str = "customers-index.json";
+pub(crate) const CUSTOMERS_DIR_NAME: &str = "Customers";
 const WALK_IN_ID: &str = "walk_in_general";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,6 +69,8 @@ pub struct ShopContext {
     pub ollama_url: String,
     #[serde(default = "default_true")]
     pub auto_reply_on_accept: bool,
+    #[serde(default = "default_true")]
+    pub require_customer_confirm: bool,
 }
 
 fn default_true() -> bool {
@@ -181,6 +183,7 @@ impl Default for ShopContext {
             model: String::new(),
             ollama_url: "http://127.0.0.1:11434".to_string(),
             auto_reply_on_accept: true,
+            require_customer_confirm: true,
         }
     }
 }
@@ -383,7 +386,7 @@ pub fn normalize_phone(raw: &str) -> String {
     }
 }
 
-fn guess_mime(file_name: &str) -> String {
+pub(crate) fn guess_mime(file_name: &str) -> String {
     let lower = file_name.to_ascii_lowercase();
     if lower.ends_with(".pdf") {
         "application/pdf"
@@ -443,7 +446,7 @@ pub fn ensure_safe_child_path(base: &Path, candidate: &Path) -> Result<PathBuf, 
     Ok(cand_canon)
 }
 
-fn write_json_atomic<T: Serialize>(path: &Path, data: &T) -> Result<(), String> {
+pub(crate) fn write_json_atomic<T: Serialize>(path: &Path, data: &T) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed to create parent dir: {e}"))?;
     }
@@ -458,7 +461,7 @@ fn write_json_atomic<T: Serialize>(path: &Path, data: &T) -> Result<(), String> 
     Ok(())
 }
 
-fn read_json_or_default<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
+pub(crate) fn read_json_or_default<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
     fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str::<T>(&s).ok())
@@ -553,13 +556,13 @@ fn category_to_subdir(category: &str) -> Result<&'static str, String> {
     }
 }
 
-fn recalc_entry_stats(entry: &mut CustomerIndexEntry, records: &[CustomerRecord]) {
+pub(crate) fn recalc_entry_stats(entry: &mut CustomerIndexEntry, records: &[CustomerRecord]) {
     entry.print_count = records.iter().filter(|r| r.category == "prints").count();
     entry.file_count = records.len();
     entry.total_bytes = records.iter().map(|r| r.size_bytes as u64).sum();
 }
 
-fn sort_records(records: &mut [CustomerRecord]) {
+pub(crate) fn sort_records(records: &mut [CustomerRecord]) {
     records.sort_by(|a, b| {
         b.pinned
             .cmp(&a.pinned)

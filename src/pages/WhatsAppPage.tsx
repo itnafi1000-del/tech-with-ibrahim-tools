@@ -20,6 +20,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Volume2,
   Webhook,
   XCircle,
 } from 'lucide-react';
@@ -29,8 +30,12 @@ import {
   type AutoDownloadRequest,
 } from '../components/Desktop/AutoDownloadModal';
 import {
+  announceTokenSpeech,
   DEFAULT_SHOP_CONTEXT,
+  desktopCreatePrintToken,
+  desktopDirectPrintFile,
   desktopGetShopContext,
+  desktopListPrinters,
   desktopNotify,
   desktopOpenPath,
   desktopReadFileBase64,
@@ -40,11 +45,14 @@ import {
   waApprovePrintJob,
   waCloudApiSend,
   waCloudApiTest,
+  waCustomerConfirmJob,
   waDismissPrintJob,
   waGatewaySend,
   waGetState,
   waGetSuggestions,
+  waHandoverJob,
   waLogout,
+  waMarkJobPrinted,
   waRejectDownload,
   waRequestPairingCode,
   waSendMessage,
@@ -59,6 +67,7 @@ import {
   type WhatsAppMessage,
   type WhatsAppPrintJob,
   type WhatsAppStatePayload,
+  type WindowsPrinterInfo,
 } from '../lib/desktop';
 
 type TabId = 'chats' | 'orders' | 'files' | 'apis' | 'context';
@@ -130,6 +139,8 @@ export function WhatsAppPage() {
   // Pairing code fallback
   const [pairPhone, setPairPhone] = useState('');
   const [pairCode, setPairCode] = useState<string | null>(null);
+  const [printers, setPrinters] = useState<WindowsPrinterInfo[]>([]);
+  const [targetPrinter, setTargetPrinter] = useState<string>('');
 
   // Live 2-Column Chat & Reply composer
   const [selectedPhone, setSelectedPhone] = useState<string>('');
@@ -192,6 +203,15 @@ export function WhatsAppPage() {
   useEffect(() => {
     void loadContext();
     void pollState();
+    if (isDesktopApp()) {
+      void desktopListPrinters()
+        .then((list) => {
+          setPrinters(list);
+          const def = list.find((p) => p.isDefault);
+          setTargetPrinter((prev) => prev || def?.name || list[0]?.name || '');
+        })
+        .catch(() => {});
+    }
     if (!isDesktopApp()) return;
     const timer = window.setInterval(() => void pollState(), 2500);
     return () => window.clearInterval(timer);
@@ -322,6 +342,35 @@ export function WhatsAppPage() {
   const handleApproveAndPrint = async (job: WhatsAppPrintJob) => {
     setError(null);
     try {
+      const printer = targetPrinter || undefined;
+      if (isDesktopApp()) {
+        await desktopDirectPrintFile(job.filePath, printer, job.order.copies || 1);
+        const updatedJob = await waMarkJobPrinted(job.id, printer);
+        const token = updatedJob.tokenNumber || job.tokenNumber;
+        const tokEntry = await desktopCreatePrintToken({
+          customerId: job.customerId,
+          customerName: job.customerName,
+          customerPhone: job.customerPhone,
+          fileName: job.fileName,
+          filePath: job.filePath,
+          printerName: printer,
+          copies: job.order.copies || 1,
+          summary: job.order.summary,
+          source: 'whatsapp',
+          status: 'printed',
+          whatsappJobId: job.id,
+        });
+        const displayToken = token || tokEntry.tokenNumber;
+        announceTokenSpeech(displayToken, job.customerName);
+        await desktopNotify(
+          `Print Complete — Token ${displayToken}`,
+          `Hand over ${job.fileName} to ${job.customerName}. (Token NOT printed on document.)`,
+        );
+        await pollState();
+        flashNotice(`Printed directly (no token on doc)! Ready Pickup Token: ${displayToken}`);
+        return;
+      }
+
       const b64 = await desktopReadFileBase64(job.filePath);
       const rawBytes = base64ToUint8Array(b64);
 
@@ -351,6 +400,28 @@ export function WhatsAppPage() {
       await waApprovePrintJob(job.id);
       await pollState();
       flashNotice('Print order accepted and sent to print viewer.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleCustomerConfirmOnBehalf = async (jobId: string) => {
+    setError(null);
+    try {
+      const updated = await waCustomerConfirmJob(jobId);
+      await pollState();
+      flashNotice(`Confirmed for customer! Reference Token: ${updated.tokenNumber || 'assigned'}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleHandoverJob = async (jobId: string, tokenNum?: string) => {
+    setError(null);
+    try {
+      await waHandoverJob(jobId);
+      await pollState();
+      flashNotice(`Marked Token ${tokenNum || ''} as handed over!`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -497,7 +568,9 @@ export function WhatsAppPage() {
     }
   };
 
-  const pendingJobs = state.printJobs.filter((j) => j.status === 'pending');
+  const pendingJobs = state.printJobs.filter(
+    (j) => j.status === 'pending' || j.status === 'awaiting_customer',
+  );
   const pendingDownloads = (state.pendingDownloads ?? []).filter((d) => d.status === 'pending');
   const rawErr = error || state.status.lastError || '';
   const friendlyErr = rawErr ? humanizeBridgeError(rawErr) : null;
@@ -1020,12 +1093,45 @@ export function WhatsAppPage() {
         </div>
       ) : null}
 
-      {/* TAB 2: Print Orders */}
+      {/* TAB 2: Print Orders (2-Step Customer -> Shopkeeper Confirm + Daily Token) */}
       {tab === 'orders' ? (
         <div className="space-y-3">
+          {isDesktopApp() ? (
+            <div className="cloud-glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5 text-xs">
+              <div>
+                <p className="font-bold text-slate-900 dark:text-white">
+                  Direct Print Target (Unmodified Document — NO Token Stamped)
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Customers confirm on WhatsApp first, then you click Confirm &amp; Direct Print.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={targetPrinter}
+                  onChange={(e) => setTargetPrinter(e.target.value)}
+                  className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
+                >
+                  <option value="">Windows Default Printer</option>
+                  {printers.map((p) => (
+                    <option key={p.name} value={p.name}>
+                      {p.name} ({p.brand})
+                    </option>
+                  ))}
+                </select>
+                <Link
+                  to="/print-center"
+                  className="rounded-xl border border-indigo-400/40 bg-indigo-50 px-3 py-1.5 font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-200"
+                >
+                  Token Queue
+                </Link>
+              </div>
+            </div>
+          ) : null}
+
           {state.printJobs.length === 0 ? (
             <div className="cloud-glass-card rounded-2xl border-dashed p-10 text-center text-xs text-slate-500 dark:text-slate-400">
-              No WhatsApp print orders yet. When a customer sends a PDF or photo with instructions like &ldquo;pages 2-5, 3 copies B&amp;W&rdquo;, it appears here for 1-click approval.
+              No WhatsApp print orders yet. When a customer sends a PDF or photo with instructions like &ldquo;pages 2-5, 3 copies B&amp;W&rdquo;, it asks them to confirm and appears here for 1-click direct print.
             </div>
           ) : (
             state.printJobs.map((job) => (
@@ -1034,9 +1140,22 @@ export function WhatsAppPage() {
                 className="cloud-glass-card flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4"
               >
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="cloud-pill-active rounded-full px-2 py-0.5 text-[10px] font-bold uppercase">
-                      {job.status}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {job.tokenNumber ? (
+                      <span className="cloud-pill-active rounded-md px-2 py-0.5 text-[11px] font-extrabold">
+                        {job.tokenNumber}
+                      </span>
+                    ) : null}
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                        job.status === 'awaiting_customer'
+                          ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                          : job.status === 'printed'
+                            ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-300'
+                            : 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                      }`}
+                    >
+                      {job.status.replace('_', ' ')}
                     </span>
                     <span className="text-sm font-bold text-slate-950 dark:text-white">
                       {job.customerName} ({job.customerPhone})
@@ -1053,15 +1172,24 @@ export function WhatsAppPage() {
                   ) : null}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {job.status === 'pending' ? (
+                  {job.status === 'awaiting_customer' ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleCustomerConfirmOnBehalf(job.id)}
+                      className="rounded-xl border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-200"
+                    >
+                      Confirm on Behalf
+                    </button>
+                  ) : null}
+                  {job.status === 'pending' || job.status === 'awaiting_customer' ? (
                     <>
                       <button
                         type="button"
                         onClick={() => void handleApproveAndPrint(job)}
                         className="cloud-pill-active inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
                       >
-                        <CheckCircle2 className="h-4 w-4" />
-                        Accept &amp; Print
+                        <Printer className="h-4 w-4" />
+                        Confirm &amp; Direct Print
                       </button>
                       <button
                         type="button"
@@ -1070,6 +1198,28 @@ export function WhatsAppPage() {
                       >
                         <XCircle className="h-4 w-4" />
                         Dismiss
+                      </button>
+                    </>
+                  ) : null}
+                  {job.status === 'printed' ? (
+                    <>
+                      {job.tokenNumber ? (
+                        <button
+                          type="button"
+                          onClick={() => announceTokenSpeech(job.tokenNumber!, job.customerName)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200"
+                        >
+                          <Volume2 className="h-3.5 w-3.5" />
+                          Call {job.tokenNumber}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => void handleHandoverJob(job.id, job.tokenNumber)}
+                        className="cloud-pill-active inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Mark Handed Over
                       </button>
                     </>
                   ) : null}

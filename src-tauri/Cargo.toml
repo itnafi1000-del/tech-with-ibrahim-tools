@@ -1,6 +1,6 @@
 [package]
 name = "tech-with-ibrahim-tools"
-version = "1.2.2"
+version = "1.3.0"
 description = "Tech With Ibrahim Tools - Offline-First Windows Desktop Shop OS"
 authors = ["MD Ibrahim Talukder"]
 edition = "2021"

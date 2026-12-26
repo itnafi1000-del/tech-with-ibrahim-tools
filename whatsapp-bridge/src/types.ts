@@ -32,6 +32,7 @@ export interface ShopContext {
   model?: string;
   ollamaUrl?: string;
   autoReplyOnAccept?: boolean;
+  requireCustomerConfirm?: boolean;
 }
 
 export interface VaultBridgeConfig {
@@ -117,9 +118,22 @@ export interface PendingDownloadRecord {
   status: 'pending' | 'downloaded' | 'rejected';
 }
 
+export type PrintJobStatus =
+  | 'awaiting_customer'
+  | 'pending'
+  | 'approved'
+  | 'printed'
+  | 'handed_over'
+  | 'dismissed';
+
 export interface BridgePrintJob {
   id: string;
-  status: 'pending' | 'approved' | 'dismissed';
+  status: PrintJobStatus;
+  customerConfirmed?: boolean;
+  tokenNumber?: string;
+  printerName?: string;
+  printedAt?: string;
+  handedOverAt?: string;
   customerId: string;
   customerPhone: string;
   customerName: string;

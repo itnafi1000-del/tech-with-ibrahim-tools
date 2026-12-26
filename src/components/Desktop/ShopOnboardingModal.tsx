@@ -703,7 +703,21 @@ export function ShopOnboardingModal({
                 className="h-4 w-4 accent-indigo-600"
               />
               <span className="font-medium text-slate-800 dark:text-slate-200">
-                Automatically notify customer on WhatsApp when you accept a print order
+                Automatically notify customer on WhatsApp with Token # when print is ready
+              </span>
+            </label>
+
+            <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs dark:border-white/10 dark:bg-[#141422]">
+              <input
+                type="checkbox"
+                checked={shopContext.requireCustomerConfirm ?? true}
+                onChange={(e) =>
+                  setShopContext({ ...shopContext, requireCustomerConfirm: e.target.checked })
+                }
+                className="h-4 w-4 accent-indigo-600"
+              />
+              <span className="font-medium text-slate-800 dark:text-slate-200">
+                Require 2-step confirmation (ask customer to confirm before notifying shopkeeper to print)
               </span>
             </label>
 

@@ -6,7 +6,7 @@ export function Footer() {
       <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
         <div>
           <span className="font-semibold text-slate-900 dark:text-white">
-            Tech With Ibrahim Tools v1.2.2
+            Tech With Ibrahim Tools v1.3.0
           </span>{' '}
           — Free Shop OS, Offline-First Utility Suite &amp; AES-256 Encrypted Archive.
         </div>
@@ -19,6 +19,12 @@ export function Footer() {
           </Link>
           <Link to="/whatsapp" className="hover:text-indigo-600 dark:hover:text-white">
             WhatsApp Hub
+          </Link>
+          <Link to="/print-center" className="hover:text-indigo-600 dark:hover:text-white">
+            Print &amp; Scan
+          </Link>
+          <Link to="/bd-portal" className="hover:text-indigo-600 dark:hover:text-white">
+            BD Portal
           </Link>
           <Link to="/security" className="hover:text-indigo-600 dark:hover:text-white">
             Security Vault

@@ -6,10 +6,12 @@ import {
   ChevronDown,
   ChevronRight,
   FolderPlus,
+  Globe,
   Home,
   Lock,
   MessageCircle,
   Moon,
+  Printer,
   Settings,
   ShieldCheck,
   Store,
@@ -90,6 +92,12 @@ export function Sidebar({
         <Link to="/whatsapp" title="WhatsApp Hub" className={railBtn(isActive('/whatsapp'))}>
           <MessageCircle className="h-4 w-4" />
         </Link>
+        <Link to="/print-center" title="Print & Scan Center" className={railBtn(isActive('/print-center'))}>
+          <Printer className="h-4 w-4" />
+        </Link>
+        <Link to="/bd-portal" title="BD Services Portal" className={railBtn(location.pathname.startsWith('/bd-portal'))}>
+          <Globe className="h-4 w-4" />
+        </Link>
         <Link to="/security" title="Security Vault (AES-256)" className={railBtn(isActive('/security'))}>
           <ShieldCheck className="h-4 w-4" />
         </Link>
@@ -160,7 +168,7 @@ export function Sidebar({
           Dashboard
         </span>
         <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold text-indigo-600 dark:text-indigo-300">
-          v1.2.2
+          v1.3.0
         </span>
       </div>
 
@@ -220,6 +228,46 @@ export function Sidebar({
               }`}
             >
               AI
+            </span>
+          </Link>
+
+          <Link
+            to="/print-center"
+            onClick={onCloseMobile}
+            className={navLinkClass(isActive('/print-center'))}
+          >
+            <span className="flex items-center gap-2">
+              <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Print &amp; Scan Center</span>
+            </span>
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                isActive('/print-center')
+                  ? 'bg-white/20 text-white'
+                  : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+              }`}
+            >
+              NEW
+            </span>
+          </Link>
+
+          <Link
+            to="/bd-portal"
+            onClick={onCloseMobile}
+            className={navLinkClass(location.pathname.startsWith('/bd-portal'))}
+          >
+            <span className="flex items-center gap-2">
+              <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>BD Services Portal</span>
+            </span>
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                location.pathname.startsWith('/bd-portal')
+                  ? 'bg-white/20 text-white'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              34
             </span>
           </Link>
 

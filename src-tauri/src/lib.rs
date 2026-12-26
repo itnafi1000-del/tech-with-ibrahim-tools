@@ -1,3 +1,4 @@
+pub mod printer_scanner;
 pub mod security;
 pub mod shop_fs;
 pub mod updater;
@@ -60,7 +61,27 @@ pub fn run() {
             whatsapp_supervisor::whatsapp_status,
             whatsapp_supervisor::whatsapp_get_state,
             whatsapp_supervisor::whatsapp_approve_print_job,
+            whatsapp_supervisor::whatsapp_customer_confirm_job,
+            whatsapp_supervisor::whatsapp_mark_job_printed,
+            whatsapp_supervisor::whatsapp_handover_job,
             whatsapp_supervisor::whatsapp_dismiss_print_job,
+            printer_scanner::list_windows_printers,
+            printer_scanner::get_printer_queue_jobs,
+            printer_scanner::open_windows_printer_settings,
+            printer_scanner::direct_print_file,
+            printer_scanner::direct_print_base64,
+            printer_scanner::list_windows_scanners,
+            printer_scanner::trigger_wia_scan,
+            printer_scanner::get_scan_watch_folders,
+            printer_scanner::set_scan_watch_folders,
+            printer_scanner::list_scanned_files,
+            printer_scanner::read_scan_file_base64,
+            printer_scanner::assign_scan_to_customer,
+            printer_scanner::list_print_tokens,
+            printer_scanner::create_print_token,
+            printer_scanner::update_print_token_status,
+            printer_scanner::lookup_print_token,
+            printer_scanner::prepare_portal_staging_pack,
             whatsapp_supervisor::whatsapp_send_message,
             whatsapp_supervisor::whatsapp_test_ai,
             whatsapp_supervisor::whatsapp_cloud_api_test,

@@ -174,8 +174,14 @@ function loadShopContext(): ShopContext {
     replyMode: 'draft',
     aiProvider: 'local',
     autoReplyOnAccept: true,
+    requireCustomerConfirm: true,
   };
-  return readJson<ShopContext>(path.join(config.shopRoot, 'shop-context.json'), fallback);
+  const loaded = readJson<ShopContext>(path.join(config.shopRoot, 'shop-context.json'), fallback);
+  return {
+    ...fallback,
+    ...loaded,
+    requireCustomerConfirm: loaded.requireCustomerConfirm ?? true,
+  };
 }
 
 interface DiskCustomerIndexEntry {
@@ -330,6 +336,8 @@ interface PersistedBridgeState {
   files: BridgeFileRecord[];
   printJobs: BridgePrintJob[];
   pendingDownloads: PendingDownloadRecord[];
+  tokenDate?: string;
+  tokenSeq?: number;
 }
 
 const persisted = readJson<PersistedBridgeState>(statePath, {
@@ -337,9 +345,56 @@ const persisted = readJson<PersistedBridgeState>(statePath, {
   files: [],
   printJobs: [],
   pendingDownloads: [],
+  tokenDate: '',
+  tokenSeq: 0,
 });
 if (!Array.isArray(persisted.pendingDownloads)) {
   persisted.pendingDownloads = [];
+}
+
+function todayLocalKey(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function allocateDailyToken(): string {
+  const today = todayLocalKey();
+  if (persisted.tokenDate !== today) {
+    persisted.tokenDate = today;
+    persisted.tokenSeq = 0;
+  }
+  persisted.tokenSeq = (persisted.tokenSeq || 0) + 1;
+  return `T-${String(persisted.tokenSeq).padStart(3, '0')}`;
+}
+
+function isCustomerConfirmationText(raw: string): boolean {
+  const t = raw.trim().toLowerCase();
+  if (!t || t.length > 48) return false;
+  if (/\b(no|cancel|wait|don't|dont|না|বাতিল)\b/i.test(t)) return false;
+  if (
+    /^(confirm|confirmed|yes|y|ok|okay|ji|ha|haa|done|print|start|ready|হ্যাঁ|জি|ওকে|ঠিক আছে|কনফার্ম|প্রিন্ট|দাও|দিন|করেন|করুন)(\s|!|\.|,)*$/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  return t.length <= 28 && /(confirm|কনফার্ম|ok print|print koren|প্রিন্ট করুন|প্রিন্ট দাও)/i.test(t);
+}
+
+async function sendWaNotificationToPhone(phoneRaw: string, text: string): Promise<boolean> {
+  if (!sock || connectionState !== 'connected') return false;
+  const digits = phoneRaw.replace(/\D/g, '');
+  if (!digits) return false;
+  const waJid = `${digits.startsWith('0') && digits.length === 11 ? '88' + digits : digits}@s.whatsapp.net`;
+  try {
+    await sock.sendMessage(waJid, { text });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function saveBridgeState(): void {
@@ -518,9 +573,13 @@ async function materializeMediaDownload(
   let printJobId: string | undefined;
   const order = parsePrintOrder(caption, { fileName: savedFileName, mimeType, pageCount }, shopContext);
   if (order) {
+    const needsConfirm = shopContext.requireCustomerConfirm !== false;
+    const tokenNumber = needsConfirm ? undefined : allocateDailyToken();
     const job: BridgePrintJob = {
       id: crypto.randomUUID(),
-      status: 'pending',
+      status: needsConfirm ? 'awaiting_customer' : 'pending',
+      customerConfirmed: !needsConfirm,
+      tokenNumber,
       customerId: customer.id,
       customerPhone: customer.phone,
       customerName: customer.name,
@@ -534,13 +593,26 @@ async function materializeMediaDownload(
     };
     persisted.printJobs.unshift(job);
     printJobId = job.id;
+
+    if (needsConfirm && sock && connectionState === 'connected') {
+      const est = order.estimatedCostBdt ? ` Est. cost: BDT ${order.estimatedCostBdt}.` : '';
+      const confirmPrompt =
+        `File received at ${shopContext.shopName}: ${order.summary}.${est}\n` +
+        `Please reply "CONFIRM" (or "হ্যাঁ") to confirm your print order. Once confirmed, the shopkeeper will approve and print it.`;
+      void sendWaNotificationToPhone(customer.phone, confirmPrompt);
+    }
+
     pushEvent('new_print_job', {
       id: job.id,
-      title: `New Print Order — ${customer.name} (${customer.phone})`,
+      title: needsConfirm
+        ? `Awaiting Customer Confirm — ${customer.name} (${customer.phone})`
+        : `Print Order Ready (${tokenNumber}) — ${customer.name}`,
       body: order.summary,
       customerName: customer.name,
       customerPhone: customer.phone,
       fileName: savedFileName,
+      status: job.status,
+      tokenNumber,
     });
     void dispatchOutboundWebhook('new_print_job', {
       jobId: job.id,
@@ -548,6 +620,8 @@ async function materializeMediaDownload(
       customerPhone: customer.phone,
       summary: order.summary,
       fileName: savedFileName,
+      status: job.status,
+      tokenNumber,
     });
   }
 
@@ -623,7 +697,54 @@ async function handleIncomingMessage(msg: WAMessage): Promise<void> {
   let aiReplied = false;
   let smartSuggestions: string[] = [];
 
-  if (text && shopContext.replyMode !== 'off') {
+  // Step 1 of 2-step Print Confirmation: check if customer confirmed an awaiting print order
+  let confirmedJob: BridgePrintJob | undefined;
+  if (!docMsg && !imgMsg && text && isCustomerConfirmationText(text)) {
+    const awaiting = persisted.printJobs.find(
+      (j) =>
+        j.status === 'awaiting_customer' &&
+        normalizeBdPhone(j.customerPhone) === customer.phone,
+    );
+    if (awaiting) {
+      awaiting.customerConfirmed = true;
+      awaiting.status = 'pending';
+      awaiting.tokenNumber = awaiting.tokenNumber || allocateDailyToken();
+      awaiting.updatedAt = new Date().toISOString();
+      confirmedJob = awaiting;
+      printJobId = awaiting.id;
+
+      const replyMsg =
+        `Confirmed! Your order (${awaiting.order.summary}) has been sent to the shopkeeper for final approval.\n` +
+        `Pickup Reference Token: ${awaiting.tokenNumber} (kept separate from your document).`;
+      aiDraftReply = replyMsg;
+      if (await sendWaNotificationToPhone(customer.phone, replyMsg)) {
+        aiReplied = true;
+        persisted.messages.unshift({
+          id: crypto.randomUUID(),
+          customerPhone: customer.phone,
+          customerName: customer.name,
+          direction: 'out',
+          text: replyMsg,
+          timestamp: new Date().toISOString(),
+          channel: 'baileys',
+          aiReplied: true,
+          printJobId: awaiting.id,
+        });
+      }
+      pushEvent('new_print_job', {
+        id: awaiting.id,
+        title: `Customer Confirmed — Token ${awaiting.tokenNumber} (${customer.name})`,
+        body: `Ready for shopkeeper approval: ${awaiting.order.summary}`,
+        customerName: customer.name,
+        customerPhone: customer.phone,
+        fileName: awaiting.fileName,
+        status: awaiting.status,
+        tokenNumber: awaiting.tokenNumber,
+      });
+    }
+  }
+
+  if (!confirmedJob && text && shopContext.replyMode !== 'off') {
     const aiResult = await generateShopAiReply(text, shopContext, runtimeSecrets);
     aiDraftReply = aiResult.replyText;
     smartSuggestions = aiResult.smartSuggestions;
@@ -1076,7 +1197,10 @@ const server = http.createServer(async (req, res) => {
         connectedPhone,
         connectedName,
         lastError,
-        pendingPrintJobs: persisted.printJobs.filter((j) => j.status === 'pending').length,
+        pendingPrintJobs: persisted.printJobs.filter(
+          (j) => j.status === 'pending' || j.status === 'awaiting_customer',
+        ).length,
+        awaitingCustomerJobs: persisted.printJobs.filter((j) => j.status === 'awaiting_customer').length,
         pendingDownloadsCount: persisted.pendingDownloads.filter((d) => d.status === 'pending').length,
       });
       return;
@@ -1389,6 +1513,31 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    const customerConfirmMatch = /^\/print-jobs\/([^/]+)\/customer-confirm$/.exec(url.pathname);
+    if (req.method === 'POST' && customerConfirmMatch) {
+      const job = persisted.printJobs.find((j) => j.id === customerConfirmMatch[1]);
+      if (!job) {
+        sendJson(res, 404, { error: 'Print job not found' });
+        return;
+      }
+      job.customerConfirmed = true;
+      if (job.status === 'awaiting_customer') {
+        job.status = 'pending';
+      }
+      job.tokenNumber = job.tokenNumber || allocateDailyToken();
+      job.updatedAt = new Date().toISOString();
+      saveBridgeState();
+      pushEvent('new_print_job', {
+        id: job.id,
+        title: `Ready for Shopkeeper — Token ${job.tokenNumber} (${job.customerName})`,
+        body: job.order.summary,
+        tokenNumber: job.tokenNumber,
+        status: job.status,
+      });
+      sendJson(res, 200, { ok: true, job });
+      return;
+    }
+
     const approveMatch = /^\/print-jobs\/([^/]+)\/approve$/.exec(url.pathname);
     if (req.method === 'POST' && approveMatch) {
       const job = persisted.printJobs.find((j) => j.id === approveMatch[1]);
@@ -1396,22 +1545,66 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 404, { error: 'Print job not found' });
         return;
       }
+      job.customerConfirmed = true;
       job.status = 'approved';
+      job.tokenNumber = job.tokenNumber || allocateDailyToken();
       job.updatedAt = new Date().toISOString();
       saveBridgeState();
 
       const ctx = loadShopContext();
       if (ctx.autoReplyOnAccept && sock && connectionState === 'connected') {
-        const digits = job.customerPhone.replace(/\D/g, '');
-        const waJid = `${digits.startsWith('0') && digits.length === 11 ? '88' + digits : digits}@s.whatsapp.net`;
-        const confirmText = `Your print order at ${ctx.shopName} has been accepted: ${job.order.summary}.`;
-        try {
-          await sock.sendMessage(waJid, { text: confirmText });
-        } catch {
-          // ignore send error on confirmation
-        }
+        const confirmText = `Your print order at ${ctx.shopName} has been approved and sent to print: ${job.order.summary}. Reference Token: ${job.tokenNumber} (not printed on document).`;
+        void sendWaNotificationToPhone(job.customerPhone, confirmText);
       }
 
+      sendJson(res, 200, { ok: true, job });
+      return;
+    }
+
+    const printedMatch = /^\/print-jobs\/([^/]+)\/mark-printed$/.exec(url.pathname);
+    if (req.method === 'POST' && printedMatch) {
+      const body = await readBody(req);
+      const job = persisted.printJobs.find((j) => j.id === printedMatch[1]);
+      if (!job) {
+        sendJson(res, 404, { error: 'Print job not found' });
+        return;
+      }
+      job.customerConfirmed = true;
+      job.status = 'printed';
+      job.tokenNumber = job.tokenNumber || allocateDailyToken();
+      if (body.printerName) {
+        job.printerName = String(body.printerName);
+      }
+      const nowIso = new Date().toISOString();
+      job.printedAt = nowIso;
+      job.updatedAt = nowIso;
+      saveBridgeState();
+
+      const ctx = loadShopContext();
+      if (ctx.autoReplyOnAccept && sock && connectionState === 'connected') {
+        const readyText =
+          `Your print is READY for pickup at ${ctx.shopName}!\n` +
+          `Token Number: ${job.tokenNumber} (please tell this token number at the counter).\n` +
+          `File: ${job.fileName}`;
+        void sendWaNotificationToPhone(job.customerPhone, readyText);
+      }
+
+      sendJson(res, 200, { ok: true, job });
+      return;
+    }
+
+    const handoverMatch = /^\/print-jobs\/([^/]+)\/handover$/.exec(url.pathname);
+    if (req.method === 'POST' && handoverMatch) {
+      const job = persisted.printJobs.find((j) => j.id === handoverMatch[1]);
+      if (!job) {
+        sendJson(res, 404, { error: 'Print job not found' });
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      job.status = 'handed_over';
+      job.handedOverAt = nowIso;
+      job.updatedAt = nowIso;
+      saveBridgeState();
       sendJson(res, 200, { ok: true, job });
       return;
     }

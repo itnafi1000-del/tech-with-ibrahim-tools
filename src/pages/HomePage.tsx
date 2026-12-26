@@ -1,13 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   FolderOpen,
+  Globe,
   MessageCircle,
   Pin,
   Printer,
+  ScanLine,
   Search,
   ShieldCheck,
+  Ticket,
   Users,
 } from 'lucide-react';
 import { CloudFolderCard } from '../components/CloudFolderCard';
@@ -16,7 +19,13 @@ import { ToolIcon } from '../components/ToolIcon';
 import { useCustomer } from '../context/CustomerContext';
 import { useShop } from '../context/ShopContext';
 import { getToolsBySuite, SUITE_BY_ID, TOOL_BY_ID, TOOL_SUITES, TOOLS } from '../data/tools';
-import { isDesktopApp } from '../lib/desktop';
+import {
+  desktopListPrintTokens,
+  desktopListScannedFiles,
+  isDesktopApp,
+  type PrintTokenEntry,
+  type ScannedFileEntry,
+} from '../lib/desktop';
 import type { ToolSuiteId } from '../types/tool';
 
 type ModeFilter = 'all' | 'offline' | 'online';
@@ -42,6 +51,33 @@ export function HomePage() {
   const [filterText, setFilterText] = useState('');
   const { pinnedToolIds, pinToolToSlot, unpinTool, branding } = useShop();
   const { workspace, customers, activeCustomer, openPath } = useCustomer();
+  const [recentTokens, setRecentTokens] = useState<PrintTokenEntry[]>([]);
+  const [recentScans, setRecentScans] = useState<ScannedFileEntry[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    const loadLive = () => {
+      void desktopListPrintTokens()
+        .then((list) => {
+          if (alive) setRecentTokens(list.slice(0, 4));
+        })
+        .catch(() => {});
+      if (isDesktopApp()) {
+        void desktopListScannedFiles(4)
+          .then((list) => {
+            if (alive) setRecentScans(list);
+          })
+          .catch(() => {});
+      }
+    };
+    loadLive();
+    if (!isDesktopApp()) return () => { alive = false; };
+    const t = window.setInterval(loadLive, 8000);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, []);
 
   const offlineCapableCount = useMemo(
     () => TOOLS.filter((t) => t.executionMode !== 'online').length,
@@ -129,6 +165,20 @@ export function HomePage() {
 
         <div className="flex flex-wrap items-center gap-2">
           <Link
+            to="/print-center"
+            className="cloud-glass-card inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-sky-700 hover:border-sky-400/50 dark:text-sky-300"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            <span>Print &amp; Scan</span>
+          </Link>
+          <Link
+            to="/bd-portal"
+            className="cloud-glass-card inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-amber-700 hover:border-amber-400/50 dark:text-amber-300"
+          >
+            <Globe className="h-3.5 w-3.5" />
+            <span>BD Portal (34)</span>
+          </Link>
+          <Link
             to="/whatsapp"
             className="cloud-glass-card inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 hover:border-indigo-400/50 dark:text-slate-200"
           >
@@ -162,6 +212,90 @@ export function HomePage() {
           )}
         </div>
       </div>
+
+      {/* Live Print Tokens & Scanner Feed Strip */}
+      <section className="grid gap-3 md:grid-cols-2" aria-label="Live Shop Feed">
+        <div className="cloud-glass-card rounded-2xl p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Ticket className="h-4 w-4 text-indigo-500" />
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
+                Active Print Tokens ({recentTokens.length})
+              </h2>
+            </div>
+            <Link
+              to="/print-center"
+              className="text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-300"
+            >
+              Open Queue →
+            </Link>
+          </div>
+          {recentTokens.length === 0 ? (
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              No print tokens yet today. Confirmed WhatsApp orders and Quick Prints appear here (token is never printed on customer docs).
+            </p>
+          ) : (
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              {recentTokens.map((tok) => (
+                <Link
+                  key={tok.id}
+                  to="/print-center"
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white/80 px-2.5 py-1.5 text-xs dark:border-white/10 dark:bg-white/[0.05]"
+                >
+                  <span className="cloud-pill-active rounded-md px-1.5 py-0.5 text-[10px] font-extrabold">
+                    {tok.tokenNumber}
+                  </span>
+                  <span className="max-w-[120px] truncate font-semibold text-slate-900 dark:text-white">
+                    {tok.customerName}
+                  </span>
+                  <span className="text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                    {tok.status.replace('_', ' ')}
+                  </span>
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="cloud-glass-card rounded-2xl p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ScanLine className="h-4 w-4 text-sky-500" />
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
+                Live Scanner Feed ({recentScans.length})
+              </h2>
+            </div>
+            <Link
+              to="/print-center"
+              className="text-[11px] font-semibold text-sky-600 hover:underline dark:text-sky-300"
+            >
+              Scan / View →
+            </Link>
+          </div>
+          {recentScans.length === 0 ? (
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              Scans from Toshiba, Epson, Canon, HP, or Brother watched folders appear here automatically.
+            </p>
+          ) : (
+            <div className="mt-2.5 space-y-1.5">
+              {recentScans.slice(0, 3).map((scan) => (
+                <Link
+                  key={scan.fullPath}
+                  to="/print-center"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white/80 px-2.5 py-1.5 text-xs dark:border-white/10 dark:bg-white/[0.05]"
+                >
+                  <span className="truncate font-medium text-slate-900 dark:text-white">
+                    {scan.fileName}
+                  </span>
+                  <span className="shrink-0 text-[10px] text-slate-500 dark:text-slate-400">
+                    {scan.folderSource}
+                  </span>
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
 
       {/* Section 1: Recent & Urgent Studio Tasks (matches "Recent edited" preview cards) */}
       <section aria-label="Urgent Daily Shop Tasks" className="space-y-3">

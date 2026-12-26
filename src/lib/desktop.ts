@@ -106,6 +106,7 @@ export interface ShopContextData {
   model: string;
   ollamaUrl: string;
   autoReplyOnAccept: boolean;
+  requireCustomerConfirm?: boolean;
 }
 
 export interface MaskedField {
@@ -262,9 +263,22 @@ export interface WhatsAppFileRecord {
   receivedAt: string;
 }
 
+export type WhatsAppPrintJobStatus =
+  | 'awaiting_customer'
+  | 'pending'
+  | 'approved'
+  | 'printed'
+  | 'handed_over'
+  | 'dismissed';
+
 export interface WhatsAppPrintJob {
   id: string;
-  status: 'pending' | 'approved' | 'dismissed';
+  status: WhatsAppPrintJobStatus;
+  customerConfirmed?: boolean;
+  tokenNumber?: string;
+  printerName?: string;
+  printedAt?: string;
+  handedOverAt?: string;
   customerId: string;
   customerPhone: string;
   customerName: string;
@@ -275,6 +289,86 @@ export interface WhatsAppPrintJob {
   order: ParsedPrintOrder;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface WindowsPrinterInfo {
+  name: string;
+  driverName: string;
+  portName: string;
+  brand: string;
+  isGenericDriver: boolean;
+  isDefault: boolean;
+  printerStatus: string;
+  jobCount: number;
+  shared: boolean;
+  officialDriverUrl: string;
+}
+
+export interface PrinterQueueJob {
+  id: number;
+  printerName: string;
+  documentName: string;
+  userName: string;
+  jobStatus: string;
+  totalPages: number;
+  pagesPrinted: number;
+  sizeBytes: number;
+  submittedTime: string;
+}
+
+export interface WindowsScannerInfo {
+  id: string;
+  name: string;
+  manufacturer: string;
+  brand: string;
+  description: string;
+}
+
+export interface ScannedFileEntry {
+  fileName: string;
+  fullPath: string;
+  folderSource: string;
+  mimeType: string;
+  sizeBytes: number;
+  modifiedAt: string;
+  modifiedEpochMs: number;
+}
+
+export interface PrintTokenEntry {
+  id: string;
+  tokenNumber: string;
+  tokenSeq: number;
+  tokenDate: string;
+  status:
+    | 'awaiting_customer'
+    | 'awaiting_shopkeeper'
+    | 'printing'
+    | 'printed'
+    | 'handed_over'
+    | 'dismissed';
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  fileName: string;
+  filePath: string;
+  printerName: string;
+  copies: number;
+  summary: string;
+  source: 'whatsapp' | 'direct' | 'scanner' | 'portal';
+  whatsappJobId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PortalUploadFileInput {
+  fileName: string;
+  base64Data: string;
+}
+
+export interface PortalStagingPackResult {
+  packFolderPath: string;
+  summaryPath: string;
+  savedFiles: string[];
 }
 
 export interface WhatsAppStatePayload {
@@ -352,6 +446,7 @@ export const DEFAULT_SHOP_CONTEXT: ShopContextData = {
   model: '',
   ollamaUrl: 'http://127.0.0.1:11434',
   autoReplyOnAccept: true,
+  requireCustomerConfirm: true,
 };
 
 const WEB_CUSTOMERS_KEY = 'twi:shop:web-customers';
@@ -877,6 +972,33 @@ export async function waApprovePrintJob(jobId: string): Promise<WhatsAppPrintJob
   return res.job;
 }
 
+export async function waCustomerConfirmJob(jobId: string): Promise<WhatsAppPrintJob> {
+  const res = await tauriInvoke<{ ok: boolean; job: WhatsAppPrintJob }>(
+    'whatsapp_customer_confirm_job',
+    { jobId },
+  );
+  return res.job;
+}
+
+export async function waMarkJobPrinted(
+  jobId: string,
+  printerName?: string,
+): Promise<WhatsAppPrintJob> {
+  const res = await tauriInvoke<{ ok: boolean; job: WhatsAppPrintJob }>(
+    'whatsapp_mark_job_printed',
+    { jobId, printerName: printerName ?? null },
+  );
+  return res.job;
+}
+
+export async function waHandoverJob(jobId: string): Promise<WhatsAppPrintJob> {
+  const res = await tauriInvoke<{ ok: boolean; job: WhatsAppPrintJob }>(
+    'whatsapp_handover_job',
+    { jobId },
+  );
+  return res.job;
+}
+
 export async function waDismissPrintJob(jobId: string): Promise<void> {
   await tauriInvoke('whatsapp_dismiss_print_job', { jobId });
 }
@@ -1046,8 +1168,8 @@ export async function desktopDecryptCustomerFileToDisk(fullPath: string): Promis
 export async function desktopCheckAppUpdate(): Promise<AppUpdateInfo> {
   if (!isDesktopApp()) {
     return {
-      currentVersion: '1.2.2',
-      latestVersion: '1.2.2',
+      currentVersion: '1.3.0',
+      latestVersion: '1.3.0',
       updateAvailable: false,
       releaseNotes: '',
       assetName: null,
@@ -1160,6 +1282,276 @@ export async function desktopAiCopilotChat(input: {
     systemPrompt: input.systemPrompt,
     messages: input.messages,
   });
+}
+
+// --- v1.3.0 Printers, Live Scanner Feed, Daily Token Queue & BD Portal Staging Packs ---
+
+const WEB_TOKENS_KEY = 'twi:shop:web-print-tokens';
+
+function todayDateKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export async function desktopListPrinters(): Promise<WindowsPrinterInfo[]> {
+  if (!isDesktopApp()) return [];
+  return tauriInvoke<WindowsPrinterInfo[]>('list_windows_printers');
+}
+
+export async function desktopGetPrinterQueueJobs(
+  printerName?: string,
+): Promise<PrinterQueueJob[]> {
+  if (!isDesktopApp()) return [];
+  return tauriInvoke<PrinterQueueJob[]>('get_printer_queue_jobs', {
+    printerName: printerName ?? null,
+  });
+}
+
+export async function desktopOpenPrinterSettings(): Promise<void> {
+  if (!isDesktopApp()) return;
+  await tauriInvoke('open_windows_printer_settings');
+}
+
+export async function desktopDirectPrintFile(
+  filePath: string,
+  printerName?: string,
+  copies = 1,
+): Promise<string> {
+  if (!isDesktopApp()) {
+    throw new Error('Direct Windows printing requires the Desktop App (.exe).');
+  }
+  return tauriInvoke<string>('direct_print_file', {
+    filePath,
+    printerName: printerName ?? null,
+    copies,
+  });
+}
+
+export async function desktopDirectPrintBase64(
+  fileName: string,
+  base64Data: string,
+  printerName?: string,
+  copies = 1,
+): Promise<string> {
+  if (!isDesktopApp()) {
+    throw new Error('Direct Windows printing requires the Desktop App (.exe).');
+  }
+  return tauriInvoke<string>('direct_print_base64', {
+    fileName,
+    base64Data,
+    printerName: printerName ?? null,
+    copies,
+  });
+}
+
+export async function desktopListScanners(): Promise<WindowsScannerInfo[]> {
+  if (!isDesktopApp()) return [];
+  return tauriInvoke<WindowsScannerInfo[]>('list_windows_scanners');
+}
+
+export async function desktopTriggerWiaScan(input: {
+  scannerId?: string;
+  dpi?: number;
+  colorMode?: 'color' | 'gray' | 'bw';
+  customerId?: string;
+}): Promise<ScannedFileEntry> {
+  if (!isDesktopApp()) {
+    throw new Error('Direct WIA scanning requires the Windows Desktop App (.exe).');
+  }
+  return tauriInvoke<ScannedFileEntry>('trigger_wia_scan', {
+    scannerId: input.scannerId ?? null,
+    dpi: input.dpi ?? 300,
+    colorMode: input.colorMode ?? 'color',
+    customerId: input.customerId ?? null,
+  });
+}
+
+export async function desktopGetScanWatchFolders(): Promise<string[]> {
+  if (!isDesktopApp()) return [];
+  return tauriInvoke<string[]>('get_scan_watch_folders');
+}
+
+export async function desktopSetScanWatchFolders(folders: string[]): Promise<string[]> {
+  if (!isDesktopApp()) return folders;
+  return tauriInvoke<string[]>('set_scan_watch_folders', { folders });
+}
+
+export async function desktopListScannedFiles(limit = 40): Promise<ScannedFileEntry[]> {
+  if (!isDesktopApp()) return [];
+  return tauriInvoke<ScannedFileEntry[]>('list_scanned_files', { limit });
+}
+
+export async function desktopReadScanFileBase64(scanPath: string): Promise<string> {
+  return tauriInvoke<string>('read_scan_file_base64', { scanPath });
+}
+
+export async function desktopAssignScanToCustomer(
+  scanPath: string,
+  customerId: string,
+): Promise<CustomerRecord> {
+  return tauriInvoke<CustomerRecord>('assign_scan_to_customer', {
+    scanPath,
+    customerId,
+  });
+}
+
+export async function desktopListPrintTokens(): Promise<PrintTokenEntry[]> {
+  if (isDesktopApp()) {
+    return tauriInvoke<PrintTokenEntry[]>('list_print_tokens');
+  }
+  const today = todayDateKey();
+  const list = await getShopValue<PrintTokenEntry[]>(WEB_TOKENS_KEY, []);
+  return list.filter((t) => t.tokenDate === today);
+}
+
+export async function desktopCreatePrintToken(input: {
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  fileName: string;
+  filePath: string;
+  printerName?: string;
+  copies?: number;
+  summary?: string;
+  source?: 'whatsapp' | 'direct' | 'scanner' | 'portal';
+  status?: PrintTokenEntry['status'];
+  whatsappJobId?: string;
+}): Promise<PrintTokenEntry> {
+  if (isDesktopApp()) {
+    return tauriInvoke<PrintTokenEntry>('create_print_token', {
+      customerId: input.customerId,
+      customerName: input.customerName,
+      customerPhone: input.customerPhone,
+      fileName: input.fileName,
+      filePath: input.filePath,
+      printerName: input.printerName ?? null,
+      copies: input.copies ?? 1,
+      summary: input.summary ?? null,
+      source: input.source ?? 'direct',
+      status: input.status ?? 'awaiting_shopkeeper',
+      whatsappJobId: input.whatsappJobId ?? null,
+    });
+  }
+  const today = todayDateKey();
+  const existing = (await getShopValue<PrintTokenEntry[]>(WEB_TOKENS_KEY, [])).filter(
+    (t) => t.tokenDate === today,
+  );
+  if (input.whatsappJobId) {
+    const dup = existing.find((t) => t.whatsappJobId === input.whatsappJobId);
+    if (dup) return dup;
+  }
+  const seq = existing.reduce((m, t) => Math.max(m, t.tokenSeq), 0) + 1;
+  const now = new Date().toISOString();
+  const entry: PrintTokenEntry = {
+    id: `tok_${Date.now()}_${seq}`,
+    tokenNumber: `T-${String(seq).padStart(3, '0')}`,
+    tokenSeq: seq,
+    tokenDate: today,
+    status: input.status ?? 'awaiting_shopkeeper',
+    customerId: input.customerId,
+    customerName: input.customerName,
+    customerPhone: input.customerPhone,
+    fileName: input.fileName,
+    filePath: input.filePath,
+    printerName: input.printerName ?? '',
+    copies: input.copies ?? 1,
+    summary: input.summary ?? 'Direct Print',
+    source: input.source ?? 'direct',
+    whatsappJobId: input.whatsappJobId ?? null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await setShopValue(WEB_TOKENS_KEY, [entry, ...existing]);
+  return entry;
+}
+
+export async function desktopUpdatePrintTokenStatus(
+  tokenId: string,
+  status: PrintTokenEntry['status'],
+  printerName?: string,
+): Promise<PrintTokenEntry> {
+  if (isDesktopApp()) {
+    return tauriInvoke<PrintTokenEntry>('update_print_token_status', {
+      tokenId,
+      status,
+      printerName: printerName ?? null,
+    });
+  }
+  const list = await getShopValue<PrintTokenEntry[]>(WEB_TOKENS_KEY, []);
+  const idx = list.findIndex((t) => t.id === tokenId || t.tokenNumber === tokenId);
+  if (idx < 0) throw new Error('Token not found');
+  list[idx] = {
+    ...list[idx],
+    status,
+    printerName: printerName || list[idx].printerName,
+    updatedAt: new Date().toISOString(),
+  };
+  await setShopValue(WEB_TOKENS_KEY, list);
+  return list[idx];
+}
+
+export async function desktopLookupPrintToken(query: string): Promise<PrintTokenEntry | null> {
+  if (isDesktopApp()) {
+    return tauriInvoke<PrintTokenEntry | null>('lookup_print_token', { query });
+  }
+  const list = await desktopListPrintTokens();
+  const q = query.trim().toUpperCase();
+  if (!q) return null;
+  const num = Number(q.replace(/^T-?/, ''));
+  const normalized = Number.isFinite(num) && num > 0 ? `T-${String(num).padStart(3, '0')}` : q;
+  return (
+    list.find(
+      (t) => t.tokenNumber.toUpperCase() === normalized || t.customerPhone.includes(q),
+    ) ?? null
+  );
+}
+
+export async function desktopPreparePortalStagingPack(input: {
+  customerId?: string | null;
+  portalSlug: string;
+  portalName: string;
+  summaryText: string;
+  existingFilePaths: string[];
+  uploadedFiles: PortalUploadFileInput[];
+}): Promise<PortalStagingPackResult> {
+  if (isDesktopApp()) {
+    return tauriInvoke<PortalStagingPackResult>('prepare_portal_staging_pack', {
+      customerId: input.customerId ?? null,
+      portalSlug: input.portalSlug,
+      portalName: input.portalName,
+      summaryText: input.summaryText,
+      existingFilePaths: input.existingFilePaths,
+      uploadedFiles: input.uploadedFiles,
+    });
+  }
+  return {
+    packFolderPath: `WebPreview/PortalPacks/${input.portalSlug}`,
+    summaryPath: `WebPreview/PortalPacks/${input.portalSlug}/${input.portalSlug}_application_data.txt`,
+    savedFiles: [`${input.portalSlug}_application_data.txt`, ...input.uploadedFiles.map((f) => f.fileName)],
+  };
+}
+
+export async function desktopPickScanFolder(): Promise<string | null> {
+  if (!isDesktopApp()) return null;
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const selected = await open({ directory: true, multiple: false, title: 'Select Scanner Output Folder' });
+  return typeof selected === 'string' ? selected : null;
+}
+
+export function announceTokenSpeech(tokenNumber: string, customerName?: string): void {
+  try {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const spokenToken = tokenNumber.replace('-', ' ');
+    const who = customerName ? ` for ${customerName}` : '';
+    const msg = `Print complete. Token ${spokenToken}${who} is ready for pickup.`;
+    const utter = new SpeechSynthesisUtterance(msg);
+    utter.rate = 0.96;
+    utter.pitch = 1.0;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // ignore speech errors on systems without TTS voices
+  }
 }
 
 export function reprintHtmlSnapshot(html: string): void {

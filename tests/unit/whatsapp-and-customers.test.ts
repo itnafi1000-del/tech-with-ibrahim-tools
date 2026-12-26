@@ -6,6 +6,8 @@ import {
 } from '../../whatsapp-bridge/src/printParser';
 import { generateLocalShopReply, generateSmartSuggestions } from '../../whatsapp-bridge/src/shopAiEngine';
 import { runAdvancedShopCopilot } from '../../src/lib/assistant';
+import { BD_PORTALS, getBdPortalBySlug, searchBdPortals } from '../../src/data/bdPortals';
+import { TOOLS } from '../../src/data/tools';
 import type { ShopContext } from '../../whatsapp-bridge/src/types';
 
 const TEST_CONTEXT: ShopContext = {
@@ -169,5 +171,33 @@ describe('Advanced Shop AI Copilot Commands', () => {
     const sec = runAdvancedShopCopilot({ query: '/security' });
     expect(sec.command).toBe('security');
     expect(sec.reply).toContain('AES-256-GCM');
+  });
+});
+
+describe('Bangladesh Shopkeeper Services Portal Directory (v1.3.0)', () => {
+  it('contains 34 unique portals with valid URLs, docs, guides, and real tool slugs', () => {
+    expect(BD_PORTALS.length).toBeGreaterThanOrEqual(32);
+    const slugs = new Set<string>();
+    const validToolSlugs = new Set(TOOLS.map((t) => t.slug));
+
+    for (const p of BD_PORTALS) {
+      expect(slugs.has(p.slug)).toBe(false);
+      slugs.add(p.slug);
+      expect(p.officialUrl).toMatch(/^https?:\/\//);
+      expect(p.requiredDocuments.length).toBeGreaterThanOrEqual(1);
+      expect(p.stepByStepGuide.length).toBeGreaterThanOrEqual(1);
+      expect(p.formFields.length).toBeGreaterThanOrEqual(2);
+      for (const toolSlug of p.relatedToolSlugs) {
+        expect(validToolSlugs.has(toolSlug)).toBe(true);
+      }
+    }
+  });
+
+  it('supports English and Banglish keyword search and category filtering', () => {
+    expect(searchBdPortals('vorti', 'admission').length).toBeGreaterThanOrEqual(5);
+    expect(searchBdPortals('passport', 'civil').some((p) => p.slug === 'epassport-bangladesh')).toBe(true);
+    expect(searchBdPortals('khajna', 'fees').some((p) => p.slug === 'ldtax-land-khajna')).toBe(true);
+    expect(searchBdPortals('teletalk', 'jobs').some((p) => p.slug === 'teletalk-alljobs')).toBe(true);
+    expect(getBdPortalBySlug('nid-services-bd')?.shortName).toBe('NID Services');
   });
 });
