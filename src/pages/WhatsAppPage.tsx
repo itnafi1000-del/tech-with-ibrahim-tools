@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bot,
@@ -61,7 +61,15 @@ import {
   type WhatsAppStatePayload,
 } from '../lib/desktop';
 
-type TabId = 'orders' | 'files' | 'chats' | 'apis' | 'context';
+type TabId = 'chats' | 'orders' | 'files' | 'apis' | 'context';
+type SendChannel = 'baileys' | 'meta_cloud' | 'custom_gateway';
+
+interface ConversationThread {
+  phone: string;
+  name: string;
+  messages: WhatsAppMessage[];
+  lastMessage: WhatsAppMessage;
+}
 
 function base64ToUint8Array(b64: string): Uint8Array {
   const bin = atob(b64);
@@ -70,6 +78,10 @@ function base64ToUint8Array(b64: string): Uint8Array {
     bytes[i] = bin.charCodeAt(i);
   }
   return bytes;
+}
+
+function openSettingsTab(tab: 'profile' | 'api' | 'ai') {
+  window.dispatchEvent(new CustomEvent('twi:open-settings', { detail: { tab } }));
 }
 
 function humanizeBridgeError(raw: string): { summary: string; isNodeMissing: boolean } {
@@ -81,13 +93,13 @@ function humanizeBridgeError(raw: string): { summary: string; isNodeMissing: boo
   }
   if (raw.includes('EISDIR')) {
     return {
-      summary: 'A Windows path formatting issue occurred while launching the bridge. Please update to v1.2.0 or click Retry.',
+      summary: 'A Windows path formatting issue occurred while launching the bridge. Please update or click Retry.',
       isNodeMissing: false,
     };
   }
   if (raw.includes('not connected')) {
     return {
-      summary: 'WhatsApp is not linked yet. Scan the QR code or use an API channel below.',
+      summary: 'WhatsApp is not linked yet. Scan the QR code, or switch channel to Meta Cloud API / Custom Gateway.',
       isNodeMissing: false,
     };
   }
@@ -98,7 +110,7 @@ function humanizeBridgeError(raw: string): { summary: string; isNodeMissing: boo
 }
 
 export function WhatsAppPage() {
-  const [tab, setTab] = useState<TabId>('orders');
+  const [tab, setTab] = useState<TabId>('chats');
   const [state, setState] = useState<WhatsAppStatePayload>({
     status: { connectionState: 'disconnected', qrDataUrl: null, connectedPhone: null, connectedName: null },
     messages: [],
@@ -119,12 +131,16 @@ export function WhatsAppPage() {
   const [pairPhone, setPairPhone] = useState('');
   const [pairCode, setPairCode] = useState<string | null>(null);
 
-  // Reply box & on-demand smart suggestions cache
-  const [replyTarget, setReplyTarget] = useState<string>('');
-  const [replyDraft, setReplyDraft] = useState<string>('');
+  // Live 2-Column Chat & Reply composer
+  const [selectedPhone, setSelectedPhone] = useState<string>('');
+  const [composerPhone, setComposerPhone] = useState<string>('');
+  const [composerText, setComposerText] = useState<string>('');
+  const [composerChannel, setComposerChannel] = useState<SendChannel>('baileys');
+  const [generatingAiDraft, setGeneratingAiDraft] = useState(false);
+  const [sendingReply, setSendingReply] = useState(false);
   const [extraSuggestions, setExtraSuggestions] = useState<Record<string, string[]>>({});
 
-  // Meta Cloud API & Custom Gateway senders
+  // Meta Cloud API & Custom Gateway test panel
   const [apiPhone, setApiPhone] = useState('');
   const [apiText, setApiText] = useState('');
   const [apiTemplate, setApiTemplate] = useState('');
@@ -180,6 +196,70 @@ export function WhatsAppPage() {
     const timer = window.setInterval(() => void pollState(), 2500);
     return () => window.clearInterval(timer);
   }, [loadContext, pollState]);
+
+  // Group messages into customer conversation threads
+  const threads = useMemo<ConversationThread[]>(() => {
+    const map = new Map<string, WhatsAppMessage[]>();
+    for (const m of state.messages) {
+      const key = m.customerPhone || 'unknown';
+      const arr = map.get(key) ?? [];
+      arr.push(m);
+      map.set(key, arr);
+    }
+    const list: ConversationThread[] = [];
+    for (const [phone, msgs] of map.entries()) {
+      const sorted = [...msgs].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+      const last = sorted[sorted.length - 1];
+      const latestIn = [...sorted].reverse().find((x) => x.direction === 'in');
+      list.push({
+        phone,
+        name: latestIn?.customerName || last.customerName || phone,
+        messages: sorted,
+        lastMessage: last,
+      });
+    }
+    list.sort((a, b) => b.lastMessage.timestamp.localeCompare(a.lastMessage.timestamp));
+    return list;
+  }, [state.messages]);
+
+  useEffect(() => {
+    if (!selectedPhone && threads.length > 0) {
+      setSelectedPhone(threads[0].phone);
+      setComposerPhone(threads[0].phone);
+    }
+  }, [threads, selectedPhone]);
+
+  const activeThread = useMemo(
+    () => threads.find((t) => t.phone === selectedPhone) ?? null,
+    [threads, selectedPhone],
+  );
+
+  const latestIncoming = useMemo(() => {
+    if (!activeThread) return null;
+    return [...activeThread.messages].reverse().find((m) => m.direction === 'in') ?? null;
+  }, [activeThread]);
+
+  const activeSuggestions = useMemo(() => {
+    if (!latestIncoming) return [];
+    if (latestIncoming.smartSuggestions && latestIncoming.smartSuggestions.length > 0) {
+      return latestIncoming.smartSuggestions;
+    }
+    return extraSuggestions[latestIncoming.id] ?? [];
+  }, [latestIncoming, extraSuggestions]);
+
+  const updateAiQuickSetting = async (patch: Partial<ShopContextData>) => {
+    const next = { ...shopContext, ...patch };
+    setShopContext(next);
+    try {
+      const saved = await desktopSaveShopContext(next);
+      setShopContext(saved);
+      flashNotice(
+        `AI setting saved: ${saved.replyMode.toUpperCase()} · ${saved.aiProvider.toUpperCase()}`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const handleConnect = async () => {
     setBusy(true);
@@ -281,17 +361,56 @@ export function WhatsAppPage() {
     await pollState();
   };
 
-  const handleSendReply = async (phone: string, text: string, customerName?: string) => {
-    if (!phone || !text.trim()) return;
+  const handleSendReply = async (phone: string, text: string, customerName?: string, channel?: SendChannel) => {
+    const cleanPhone = phone.trim();
+    const cleanText = text.trim();
+    if (!cleanPhone || !cleanText) return;
     setError(null);
+    setSendingReply(true);
+    const ch = channel ?? composerChannel;
     try {
-      await waSendMessage(phone, text.trim(), customerName);
-      setReplyDraft('');
-      setReplyTarget('');
+      if (ch === 'meta_cloud') {
+        const res = await waCloudApiSend(cleanPhone, cleanText);
+        if (!res.ok) throw new Error(res.error || 'Meta Cloud API rejected the message.');
+      } else if (ch === 'custom_gateway') {
+        const res = await waGatewaySend(cleanPhone, cleanText);
+        if (!res.ok) throw new Error(`Custom Gateway returned HTTP ${res.status}.`);
+      } else {
+        await waSendMessage(cleanPhone, cleanText, customerName);
+      }
+      setComposerText('');
       await pollState();
-      flashNotice(`Reply sent to ${customerName || phone}.`);
+      flashNotice(`Reply sent via ${ch.replace('_', ' ')} to ${customerName || cleanPhone}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
+  const handleAiDraftForComposer = async () => {
+    const sourceMsg = latestIncoming?.text || composerText.trim() || 'Hello, what services do you offer?';
+    setGeneratingAiDraft(true);
+    setError(null);
+    try {
+      const res = await waTestAi({
+        message: sourceMsg,
+        fileName: latestIncoming?.fileName,
+        pageCount: latestIncoming?.pageCount,
+        shopContext,
+      });
+      setComposerText(res.aiReply.replyText);
+      if (latestIncoming && res.aiReply.smartSuggestions?.length) {
+        setExtraSuggestions((prev) => ({
+          ...prev,
+          [latestIncoming.id]: res.aiReply.smartSuggestions!,
+        }));
+      }
+      flashNotice(`AI (${res.aiReply.providerUsed}) wrote a reply draft — review and click Send!`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGeneratingAiDraft(false);
     }
   };
 
@@ -313,7 +432,7 @@ export function WhatsAppPage() {
   const handleSaveContext = async () => {
     const saved = await desktopSaveShopContext(shopContext);
     setShopContext(saved);
-    setContextSavedMsg('Shop AI Knowledge Base saved (API keys live securely in Security Vault).');
+    setContextSavedMsg('Shop AI Knowledge Base saved (API keys live securely in Settings -> API Keys).');
     window.setTimeout(() => setContextSavedMsg(null), 3500);
   };
 
@@ -396,11 +515,11 @@ export function WhatsAppPage() {
               WhatsApp Automation Hub
             </h1>
             <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[10px] font-bold text-indigo-600 dark:text-indigo-300">
-              All APIs + Smart Suggestions
+              Live Reply + AI Auto-Reply
             </span>
           </div>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-            Link via Direct QR / 8-Digit Code, Official Meta Cloud API v21.0, or Custom REST Gateway + HMAC-SHA256 Webhooks.
+            Read customer messages, reply manually or with 1-click AI drafts, or turn on automatic AI replies.
           </p>
         </div>
 
@@ -456,9 +575,70 @@ export function WhatsAppPage() {
         </div>
       </div>
 
+      {/* Always-Visible AI Auto-Reply & API Quick Control Strip */}
+      <div className="cloud-glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+            <Bot className="h-4 w-4 text-indigo-500" />
+            AI Reply Mode:
+          </span>
+          {(
+            [
+              ['off', 'OFF'],
+              ['draft', 'Draft & Suggestions'],
+              ['auto', 'AI Auto-Reply ON'],
+            ] as const
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => void updateAiQuickSetting({ replyMode: mode })}
+              className={`rounded-lg px-3 py-1.5 text-[11px] font-bold transition ${
+                shopContext.replyMode === mode
+                  ? mode === 'auto'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'cloud-pill-active'
+                  : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-white/15 dark:bg-[#141422] dark:text-slate-300 dark:hover:bg-white/10'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={shopContext.aiProvider}
+            onChange={(e) =>
+              void updateAiQuickSetting({
+                aiProvider: e.target.value as ShopContextData['aiProvider'],
+              })
+            }
+            aria-label="Active AI Reply Engine"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
+          >
+            <option value="local">Local AI (Free, No Key)</option>
+            <option value="gemini">Google Gemini API</option>
+            <option value="openai">OpenAI GPT API</option>
+            <option value="anthropic">Anthropic Claude API</option>
+            <option value="openrouter">OpenRouter API</option>
+            <option value="ollama">Local Ollama</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => openSettingsTab('api')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-400/40 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            API Keys
+          </button>
+        </div>
+      </div>
+
       {!isDesktopApp() ? (
         <div className="cloud-glass-card rounded-2xl p-4 text-xs text-slate-700 dark:text-slate-300">
-          <strong>Desktop Feature:</strong> Live WhatsApp QR, Meta Cloud API bridge, and signed webhooks run inside the <strong>Tech With Ibrahim Tools Windows Desktop App (.exe)</strong>. You can preview Shop AI Context below.
+          <strong>Desktop Feature:</strong> Live WhatsApp QR, Meta Cloud API bridge, and signed webhooks run inside the <strong>Tech With Ibrahim Tools Windows Desktop App (.exe)</strong>. You can preview replies &amp; Shop AI Context below.
         </div>
       ) : null}
 
@@ -554,7 +734,7 @@ export function WhatsAppPage() {
                 value={pairPhone}
                 onChange={(e) => setPairPhone(e.target.value)}
                 placeholder="e.g. 01712345678"
-                className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-white/15 dark:bg-white/[0.05] dark:text-white"
+                className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 placeholder:text-slate-400 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400"
               />
               <button
                 type="button"
@@ -578,9 +758,9 @@ export function WhatsAppPage() {
       <div className="cloud-glass-card flex flex-wrap items-center gap-1.5 rounded-2xl p-2">
         {(
           [
+            { id: 'chats', label: `Chats & Reply (${threads.length})`, icon: Sparkles },
             { id: 'orders', label: `Print Orders (${pendingJobs.length})`, icon: Printer },
             { id: 'files', label: `Files Inbox (${state.files.length})`, icon: FileText },
-            { id: 'chats', label: `Chats & Suggestions (${state.messages.length})`, icon: Sparkles },
             { id: 'apis', label: 'APIs & Webhooks', icon: Cloud },
             { id: 'context', label: 'AI Knowledge Base', icon: Bot },
           ] as const
@@ -614,7 +794,233 @@ export function WhatsAppPage() {
         ) : null}
       </div>
 
-      {/* TAB 1: Print Orders */}
+      {/* TAB 1 (PRIMARY): 2-Column Live Customer Inbox & Direct/AI Reply Console */}
+      {tab === 'chats' ? (
+        <div className="grid gap-4 lg:grid-cols-12">
+          {/* Left: Customer Conversations List */}
+          <div className="cloud-glass-card flex h-[540px] flex-col overflow-hidden rounded-2xl lg:col-span-4">
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-white/[0.08]">
+              <h2 className="text-xs font-bold text-slate-950 dark:text-white">
+                Customer Messages ({threads.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedPhone('');
+                  setComposerPhone('');
+                  setComposerText('');
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/15 px-2 py-1 text-[10px] font-bold text-indigo-700 hover:bg-indigo-500/25 dark:text-indigo-200"
+              >
+                <Plus className="h-3 w-3" /> New Reply
+              </button>
+            </div>
+            <div className="pane-scroll flex-1 space-y-1 overflow-y-auto p-2">
+              {threads.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                  No incoming customer chats yet. When a customer messages your WhatsApp or Meta Cloud API, their conversation appears here automatically.
+                </div>
+              ) : (
+                threads.map((t) => {
+                  const active = selectedPhone === t.phone;
+                  return (
+                    <button
+                      key={t.phone}
+                      type="button"
+                      onClick={() => {
+                        setSelectedPhone(t.phone);
+                        setComposerPhone(t.phone);
+                      }}
+                      className={`w-full rounded-xl p-3 text-left transition ${
+                        active
+                          ? 'cloud-pill-active'
+                          : 'hover:bg-slate-100 dark:hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-bold">{t.name}</span>
+                        <span className="shrink-0 text-[10px] opacity-75">
+                          {t.messages.length}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-[10px] opacity-80">{t.phone}</p>
+                      <p className="mt-1 truncate text-[11px] opacity-90">
+                        {t.lastMessage.direction === 'out' ? 'You/AI: ' : ''}
+                        {t.lastMessage.text}
+                      </p>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Right: Live Chat Thread + Smart Suggestions + Always-Ready Reply Box */}
+          <div className="cloud-glass-card flex h-[540px] flex-col overflow-hidden rounded-2xl lg:col-span-8">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-white/[0.08]">
+              <div>
+                <h2 className="text-sm font-bold text-slate-950 dark:text-white">
+                  {activeThread ? `${activeThread.name} (${activeThread.phone})` : 'Send Reply / Start Conversation'}
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {shopContext.replyMode === 'auto'
+                    ? `AI Auto-Reply is ON (${shopContext.aiProvider.toUpperCase()})`
+                    : `AI Draft & 3 Suggestions ready (${shopContext.aiProvider.toUpperCase()})`}
+                </p>
+              </div>
+              {latestIncoming ? (
+                <button
+                  type="button"
+                  onClick={() => void handleFetchSuggestions(latestIncoming)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/35 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:text-indigo-200"
+                >
+                  <Sparkles className="h-3 w-3" /> Refresh Suggestions
+                </button>
+              ) : null}
+            </div>
+
+            {/* Thread Messages */}
+            <div className="pane-scroll flex-1 space-y-2.5 overflow-y-auto p-4">
+              {!activeThread ? (
+                <div className="flex h-full flex-col items-center justify-center text-center text-xs text-slate-500 dark:text-slate-400">
+                  <MessageCircle className="mb-2 h-8 w-8 opacity-40" />
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">
+                    Type any phone number and reply below
+                  </p>
+                  <p className="mt-1 max-w-sm">
+                    Select a customer on the left once messages arrive, or click &ldquo;AI Write Reply&rdquo; to generate an instant grounded answer.
+                  </p>
+                </div>
+              ) : (
+                activeThread.messages.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`flex flex-col ${m.direction === 'out' ? 'items-end' : 'items-start'}`}
+                  >
+                    <div
+                      className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                        m.direction === 'out'
+                          ? 'cloud-pill-active'
+                          : 'border border-slate-200 bg-slate-100 text-slate-900 dark:border-white/10 dark:bg-[#161625] dark:text-slate-100'
+                      }`}
+                    >
+                      <p className="whitespace-pre-line">{m.text}</p>
+                      <div className="mt-1 flex items-center gap-2 text-[9px] opacity-75">
+                        <span>{new Date(m.timestamp).toLocaleTimeString()}</span>
+                        {m.aiReplied ? (
+                          <span className="rounded bg-white/20 px-1.5 py-0.5 font-bold">
+                            AI Auto-Replied
+                          </span>
+                        ) : null}
+                        {m.channel ? (
+                          <span className="uppercase">{m.channel.replace('_', ' ')}</span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Always-On 3 Smart Suggestions Strip */}
+            {activeSuggestions.length > 0 ? (
+              <div className="border-t border-slate-200 bg-indigo-50/70 px-3 py-2 dark:border-white/[0.08] dark:bg-indigo-500/10">
+                <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold text-indigo-700 uppercase dark:text-indigo-200">
+                  <Sparkles className="h-3 w-3" />
+                  3 Quick Reply Suggestions (Click to Edit or Send)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {activeSuggestions.map((sug, idx) => (
+                    <div
+                      key={idx}
+                      className="flex max-w-full items-center gap-1 rounded-lg border border-indigo-300/50 bg-white px-2 py-1 text-[11px] text-slate-900 dark:border-white/15 dark:bg-[#141422] dark:text-slate-100"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setComposerText(sug)}
+                        className="max-w-[260px] truncate text-left hover:text-indigo-600 dark:hover:text-indigo-300"
+                        title={sug}
+                      >
+                        {sug}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={sendingReply || !composerPhone.trim()}
+                        onClick={() =>
+                          void handleSendReply(composerPhone, sug, activeThread?.name)
+                        }
+                        className="cloud-pill-active shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold"
+                      >
+                        Send
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {/* Always-Ready Reply Composer */}
+            <div className="space-y-2 border-t border-slate-200 bg-white/80 p-3 dark:border-white/[0.08] dark:bg-[#0e0d16]">
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="tel"
+                  value={composerPhone}
+                  onChange={(e) => setComposerPhone(e.target.value)}
+                  placeholder="Customer phone (e.g. 01712345678)"
+                  className="min-w-[180px] flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:bg-[#1b1b2e]"
+                />
+                <select
+                  value={composerChannel}
+                  onChange={(e) => setComposerChannel(e.target.value as SendChannel)}
+                  aria-label="Reply delivery channel"
+                  className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
+                >
+                  <option value="baileys">Direct WhatsApp</option>
+                  <option value="meta_cloud">Meta Cloud API</option>
+                  <option value="custom_gateway">Custom Gateway API</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={generatingAiDraft}
+                  onClick={() => void handleAiDraftForComposer()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/45 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
+                >
+                  <Bot className="h-3.5 w-3.5" />
+                  {generatingAiDraft ? 'Writing...' : 'AI Write Reply'}
+                </button>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={composerText}
+                  onChange={(e) => setComposerText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSendReply(composerPhone, composerText, activeThread?.name);
+                    }
+                  }}
+                  placeholder="Type your reply to the customer..."
+                  className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:bg-[#1b1b2e]"
+                />
+                <button
+                  type="button"
+                  disabled={sendingReply || !composerPhone.trim() || !composerText.trim()}
+                  onClick={() =>
+                    void handleSendReply(composerPhone, composerText, activeThread?.name)
+                  }
+                  className="cloud-pill-active inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-45"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {sendingReply ? 'Sending...' : 'Send Reply'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* TAB 2: Print Orders */}
       {tab === 'orders' ? (
         <div className="space-y-3">
           {state.printJobs.length === 0 ? (
@@ -684,7 +1090,7 @@ export function WhatsAppPage() {
         </div>
       ) : null}
 
-      {/* TAB 2: Files Inbox + Permission Controls */}
+      {/* TAB 3: Files Inbox + Permission Controls */}
       {tab === 'files' ? (
         <div className="space-y-3">
           <div className="cloud-glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4 text-xs">
@@ -694,7 +1100,7 @@ export function WhatsAppPage() {
             <select
               value={state.downloadPolicy ?? 'ask_above_mb'}
               onChange={(e) => void handlePolicyChange(e.target.value as DownloadPolicy)}
-              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-white/[0.06] dark:text-white"
+              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
             >
               <option value="ask_above_mb">Auto-download up to 10 MB (Ask for larger)</option>
               <option value="ask_always">Always Ask Permission Before Downloading</option>
@@ -779,128 +1185,6 @@ export function WhatsAppPage() {
         </div>
       ) : null}
 
-      {/* TAB 3: Chats & Always-On 3 Smart Suggestions */}
-      {tab === 'chats' ? (
-        <div className="space-y-3">
-          {state.messages.length === 0 ? (
-            <div className="cloud-glass-card rounded-2xl border-dashed p-10 text-center text-xs text-slate-500 dark:text-slate-400">
-              No WhatsApp messages yet. Every incoming message automatically gets 3 instant Smart Reply Suggestions ready for 1-click sending.
-            </div>
-          ) : (
-            state.messages.map((m) => {
-              const suggestions =
-                m.smartSuggestions && m.smartSuggestions.length > 0
-                  ? m.smartSuggestions
-                  : extraSuggestions[m.id] ?? [];
-              return (
-                <div key={m.id} className="cloud-glass-card rounded-2xl p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 text-xs font-bold text-slate-950 dark:text-white">
-                      <span>
-                        {m.direction === 'out' ? 'You -> ' : ''}
-                        {m.customerName} ({m.customerPhone})
-                      </span>
-                      {m.channel ? (
-                        <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[9px] font-bold uppercase text-indigo-600 dark:text-indigo-300">
-                          {m.channel.replace('_', ' ')}
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="text-[11px] text-slate-500">
-                      {new Date(m.timestamp).toLocaleString()}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-sm text-slate-800 dark:text-slate-200">{m.text}</p>
-
-                  {m.direction === 'in' ? (
-                    <div className="mt-3 space-y-2 rounded-xl border border-indigo-400/25 bg-indigo-50/70 p-3 dark:bg-indigo-500/10">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-200">
-                          <Sparkles className="h-3.5 w-3.5" />
-                          Smart Reply Suggestions (Always On)
-                        </span>
-                        {suggestions.length === 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => void handleFetchSuggestions(m)}
-                            className="text-[10px] font-semibold text-indigo-600 underline dark:text-indigo-300"
-                          >
-                            Generate 3 Suggestions
-                          </button>
-                        ) : null}
-                      </div>
-
-                      {suggestions.length > 0 ? (
-                        <div className="grid gap-1.5">
-                          {suggestions.map((sug, idx) => (
-                            <div
-                              key={`${m.id}-s-${idx}`}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-300/40 bg-white px-2.5 py-2 text-xs text-slate-800 dark:border-white/10 dark:bg-black/30 dark:text-slate-100"
-                            >
-                              <span className="flex-1">{sug}</span>
-                              <div className="flex gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setReplyTarget(m.id);
-                                    setReplyDraft(sug);
-                                  }}
-                                  className="rounded-md border border-slate-300 px-2 py-1 text-[10px] font-semibold hover:bg-slate-100 dark:border-white/15 dark:hover:bg-white/10"
-                                >
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleSendReply(m.customerPhone, sug, m.customerName)}
-                                  className="cloud-pill-active inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[10px] font-semibold"
-                                >
-                                  <Send className="h-2.5 w-2.5" />
-                                  Send
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : null}
-
-                      {replyTarget === m.id ? (
-                        <div className="flex gap-2 pt-1">
-                          <input
-                            type="text"
-                            value={replyDraft}
-                            onChange={(e) => setReplyDraft(e.target.value)}
-                            placeholder="Edit or type reply..."
-                            className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void handleSendReply(m.customerPhone, replyDraft, m.customerName)}
-                            className="cloud-pill-active rounded-lg px-3 py-1.5 text-xs font-semibold"
-                          >
-                            Send
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReplyTarget(m.id);
-                            setReplyDraft('');
-                          }}
-                          className="text-[11px] font-semibold text-indigo-700 underline dark:text-indigo-300"
-                        >
-                          Type custom reply
-                        </button>
-                      )}
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })
-          )}
-        </div>
-      ) : null}
-
       {/* TAB 4: Official Meta Cloud API & Custom REST Webhooks */}
       {tab === 'apis' ? (
         <div className="grid gap-5 lg:grid-cols-2">
@@ -912,16 +1196,17 @@ export function WhatsAppPage() {
                   Official Meta Cloud API (v21.0)
                 </h2>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Credentials are stored AES-256-GCM encrypted inside Security Vault (never plaintext).
+                  Credentials are stored AES-256-GCM encrypted inside Settings → API Keys.
                 </p>
               </div>
-              <Link
-                to="/security"
+              <button
+                type="button"
+                onClick={() => openSettingsTab('api')}
                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
                 Edit Keys
-              </Link>
+              </button>
             </div>
 
             <div className="space-y-2">
@@ -929,20 +1214,20 @@ export function WhatsAppPage() {
                 value={apiPhone}
                 onChange={(e) => setApiPhone(e.target.value)}
                 placeholder="Recipient Phone (e.g. 01712345678)"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:bg-[#1b1b2e]"
               />
               <textarea
                 rows={3}
                 value={apiText}
                 onChange={(e) => setApiText(e.target.value)}
                 placeholder="Message text to send..."
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:bg-[#1b1b2e]"
               />
               <input
                 value={apiTemplate}
                 onChange={(e) => setApiTemplate(e.target.value)}
                 placeholder="Optional approved Meta template name (e.g. hello_world)"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:bg-[#1b1b2e]"
               />
             </div>
 
@@ -1045,7 +1330,7 @@ export function WhatsAppPage() {
                 <input
                   value={shopContext.shopName}
                   onChange={(e) => setShopContext({ ...shopContext, shopName: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
                 />
               </label>
               <label className="block text-xs">
@@ -1053,7 +1338,7 @@ export function WhatsAppPage() {
                 <input
                   value={shopContext.ownerName}
                   onChange={(e) => setShopContext({ ...shopContext, ownerName: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
                 />
               </label>
               <label className="block text-xs sm:col-span-2">
@@ -1061,7 +1346,7 @@ export function WhatsAppPage() {
                 <input
                   value={shopContext.address}
                   onChange={(e) => setShopContext({ ...shopContext, address: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
                 />
               </label>
               <label className="block text-xs">
@@ -1069,7 +1354,7 @@ export function WhatsAppPage() {
                 <input
                   value={shopContext.phone}
                   onChange={(e) => setShopContext({ ...shopContext, phone: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
                 />
               </label>
               <label className="block text-xs">
@@ -1077,7 +1362,7 @@ export function WhatsAppPage() {
                 <input
                   value={shopContext.openingHours}
                   onChange={(e) => setShopContext({ ...shopContext, openingHours: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:border-white/15 dark:bg-[#141422] dark:text-white dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-[#1b1b2e]"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
                 />
               </label>
             </div>
@@ -1130,7 +1415,7 @@ export function WhatsAppPage() {
                       next[i] = { ...svc, name: e.target.value };
                       setShopContext({ ...shopContext, services: next });
                     }}
-                    className="col-span-4 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
+                    className="col-span-4 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
                   />
                   <input
                     value={svc.price}
@@ -1139,7 +1424,7 @@ export function WhatsAppPage() {
                       next[i] = { ...svc, price: e.target.value };
                       setShopContext({ ...shopContext, services: next });
                     }}
-                    className="col-span-3 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
+                    className="col-span-3 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
                   />
                   <input
                     value={svc.keywords.join(', ')}
@@ -1151,7 +1436,7 @@ export function WhatsAppPage() {
                       };
                       setShopContext({ ...shopContext, services: next });
                     }}
-                    className="col-span-3 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
+                    className="col-span-3 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
                   />
                   <button
                     type="button"
@@ -1169,52 +1454,23 @@ export function WhatsAppPage() {
               ))}
             </div>
 
-            <div className="grid gap-3 border-t border-slate-200 pt-3 sm:grid-cols-2 dark:border-white/10">
-              <label className="block text-xs">
-                <span className="font-semibold">Reply Mode</span>
-                <select
-                  value={shopContext.replyMode}
-                  onChange={(e) =>
-                    setShopContext({
-                      ...shopContext,
-                      replyMode: e.target.value as ShopContextData['replyMode'],
-                    })
-                  }
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
-                >
-                  <option value="off">OFF (Suggestions only)</option>
-                  <option value="draft">Draft Only (3 smart suggestions)</option>
-                  <option value="auto">Auto-Reply (Grounded facts only)</option>
-                </select>
-              </label>
-              <label className="block text-xs">
-                <span className="font-semibold">AI Provider (Keys in Security Vault)</span>
-                <select
-                  value={shopContext.aiProvider}
-                  onChange={(e) =>
-                    setShopContext({
-                      ...shopContext,
-                      aiProvider: e.target.value as ShopContextData['aiProvider'],
-                    })
-                  }
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
-                >
-                  <option value="local">Built-in Local Engine (Zero Key)</option>
-                  <option value="gemini">Google Gemini (Vault Key)</option>
-                  <option value="openai">OpenAI (Vault Key)</option>
-                  <option value="anthropic">Anthropic Claude (Vault Key)</option>
-                  <option value="openrouter">OpenRouter (Vault Key)</option>
-                  <option value="ollama">Local Ollama</option>
-                </select>
-              </label>
+            <div className="flex flex-wrap gap-3 border-t border-slate-200 pt-3 dark:border-white/10">
+              <button
+                type="button"
+                onClick={() => openSettingsTab('api')}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-300"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                Open Settings → API Keys
+              </button>
+              <Link
+                to="/security"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 hover:underline dark:text-emerald-300"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Open Security Vault (PIN Lock)
+              </Link>
             </div>
-            <Link
-              to="/security"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-300"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Manage Encrypted API Keys in Security Vault
-            </Link>
           </div>
 
           <div className="cloud-glass-card space-y-3 rounded-2xl p-5 lg:col-span-5">
@@ -1226,21 +1482,21 @@ export function WhatsAppPage() {
               rows={3}
               value={simMsg}
               onChange={(e) => setSimMsg(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
             />
             <div className="grid grid-cols-2 gap-2">
               <input
                 value={simFile}
                 onChange={(e) => setSimFile(e.target.value)}
                 placeholder="Attachment filename"
-                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
+                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
               />
               <input
                 type="number"
                 value={simPages}
                 onChange={(e) => setSimPages(Number(e.target.value))}
                 placeholder="PDF pages"
-                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white dark:focus:bg-[#1b1b2e]"
+                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-950 dark:border-white/15 dark:bg-[#141422] dark:text-white"
               />
             </div>
             <button

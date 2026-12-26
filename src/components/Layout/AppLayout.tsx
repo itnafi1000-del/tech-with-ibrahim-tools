@@ -12,7 +12,7 @@ import {
 import { AssistantDrawer } from '../AssistantDrawer';
 import { AutoDownloadModal, type AutoDownloadRequest } from '../Desktop/AutoDownloadModal';
 import { CustomerBar } from '../Desktop/CustomerBar';
-import { ShopOnboardingModal } from '../Desktop/ShopOnboardingModal';
+import { ShopOnboardingModal, type SettingsTab } from '../Desktop/ShopOnboardingModal';
 import { GlobalSearch } from '../GlobalSearch';
 import { QuickDock } from '../ShopMode/QuickDock';
 import { Footer } from './Footer';
@@ -30,12 +30,24 @@ export function AppLayout({
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [setupModalOpen, setSetupModalOpen] = useState(false);
+  const [setupInitialTab, setSetupInitialTab] = useState<SettingsTab>('profile');
   const [setupPromptedOnce, setSetupPromptedOnce] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [downloadRequest, setDownloadRequest] = useState<AutoDownloadRequest | null>(null);
 
   const { wipeToast, dismissWipeToast } = useShop();
   const { workspace, archiveToast, dismissArchiveToast } = useCustomer();
+
+  // Listen for deep-links requesting Settings directly on API Keys or AI Auto-Reply tab
+  useEffect(() => {
+    const onOpenSettings = (e: Event) => {
+      const detail = (e as CustomEvent<{ tab?: SettingsTab }>).detail;
+      setSetupInitialTab(detail?.tab ?? 'profile');
+      setSetupModalOpen(true);
+    };
+    window.addEventListener('twi:open-settings', onOpenSettings);
+    return () => window.removeEventListener('twi:open-settings', onOpenSettings);
+  }, []);
 
   // Auto-open Shop Onboarding wizard on first launch of the Desktop App
   useEffect(() => {
@@ -166,6 +178,7 @@ export function AppLayout({
         open={setupModalOpen}
         onClose={() => setSetupModalOpen(false)}
         forceShow={Boolean(workspace?.setupCompleted)}
+        initialTab={setupInitialTab}
       />
       <AutoDownloadModal
         request={downloadRequest}

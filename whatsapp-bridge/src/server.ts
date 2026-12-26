@@ -632,6 +632,16 @@ async function handleIncomingMessage(msg: WAMessage): Promise<void> {
       try {
         await sock.sendMessage(remoteJid, { text: aiResult.replyText });
         aiReplied = true;
+        persisted.messages.unshift({
+          id: crypto.randomUUID(),
+          customerPhone: customer.phone,
+          customerName: customer.name,
+          direction: 'out',
+          text: aiResult.replyText,
+          timestamp: new Date().toISOString(),
+          channel: 'baileys',
+          aiReplied: true,
+        });
       } catch {
         aiReplied = false;
       }
@@ -982,6 +992,51 @@ const server = http.createServer(async (req, res) => {
               };
               persisted.messages.unshift(rec);
               pushEvent('cloud_api_message', { id: rec.id, customerPhone: customer.phone, text: bodyText });
+
+              // Automatically send AI reply back through Meta Cloud API when Auto-Reply mode is enabled
+              if (
+                ctx.replyMode === 'auto' &&
+                !aiResult.needsOwner &&
+                runtimeSecrets.metaPhoneNumberId?.trim() &&
+                runtimeSecrets.metaAccessToken?.trim()
+              ) {
+                const ver = runtimeSecrets.metaApiVersion?.trim() || 'v21.0';
+                const digits = from.replace(/\D/g, '');
+                try {
+                  const metaRes = await fetch(
+                    `https://graph.facebook.com/${encodeURIComponent(ver)}/${encodeURIComponent(runtimeSecrets.metaPhoneNumberId.trim())}/messages`,
+                    {
+                      method: 'POST',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${runtimeSecrets.metaAccessToken.trim()}`,
+                      },
+                      body: JSON.stringify({
+                        messaging_product: 'whatsapp',
+                        to: digits,
+                        type: 'text',
+                        text: { body: aiResult.replyText },
+                      }),
+                      signal: AbortSignal.timeout(12_000),
+                    },
+                  );
+                  if (metaRes.ok) {
+                    rec.aiReplied = true;
+                    persisted.messages.unshift({
+                      id: crypto.randomUUID(),
+                      customerPhone: customer.phone,
+                      customerName: customer.name,
+                      direction: 'out',
+                      text: aiResult.replyText,
+                      timestamp: new Date().toISOString(),
+                      channel: 'meta_cloud',
+                      aiReplied: true,
+                    });
+                  }
+                } catch {
+                  // Ignore auto-reply delivery errors; draft remains visible in inbox
+                }
+              }
             }
           }
         }
