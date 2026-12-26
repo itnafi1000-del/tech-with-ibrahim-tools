@@ -1,7 +1,14 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Document, HeadingLevel, Packer, PageBreak, Paragraph, TextRun } from 'docx';
 import { Download, FileType2 } from 'lucide-react';
 import { UniversalUploader } from '../../components/UniversalUploader';
+import {
+  bijoyToUnicode,
+  hasUnicodeBangla,
+  looksLikeBijoyText,
+  splitMixedBanglaEnglishRuns,
+  unicodeToBijoy,
+} from '../../engines/bangla';
 import {
   extractPdfTextPages,
   triggerDownload,
@@ -9,10 +16,13 @@ import {
 } from '../../engines/pdf';
 import { usePrivacyWipe } from '../../lib/storage';
 
+type DocxOutputMode = 'auto' | 'unicode' | 'bijoy';
+
 export default function PdfToWordTool() {
   const [fileName, setFileName] = useState('');
   const [pages, setPages] = useState<ExtractedPdfPageText[]>([]);
   const [includePageBreaks, setIncludePageBreaks] = useState(true);
+  const [outputMode, setOutputMode] = useState<DocxOutputMode>('auto');
   const [editedText, setEditedText] = useState('');
   const [extracting, setExtracting] = useState(false);
   const [building, setBuilding] = useState(false);
@@ -24,6 +34,12 @@ export default function PdfToWordTool() {
     setEditedText('');
     setError(null);
   });
+
+  const detection = useMemo(() => {
+    const hasUnicode = hasUnicodeBangla(editedText);
+    const hasBijoy = looksLikeBijoyText(editedText);
+    return { hasUnicode, hasBijoy };
+  }, [editedText]);
 
   const handleFiles = useCallback(async (files: File[]) => {
     const file = files[0];
@@ -55,6 +71,52 @@ export default function PdfToWordTool() {
       setExtracting(false);
     }
   }, []);
+
+  const buildRunsForLine = (line: string, boldHeading: boolean): TextRun[] => {
+    if (outputMode === 'auto') {
+      const font = hasUnicodeBangla(line)
+        ? 'Nirmala UI'
+        : looksLikeBijoyText(line)
+          ? 'SutonnyMJ'
+          : 'Calibri';
+      return [new TextRun({ text: line, bold: boldHeading, size: boldHeading ? 26 : 22, font })];
+    }
+
+    if (outputMode === 'unicode') {
+      const normalized = looksLikeBijoyText(line) ? bijoyToUnicode(line) : line;
+      return splitMixedBanglaEnglishRuns(normalized).map(
+        (seg) =>
+          new TextRun({
+            text: seg.text,
+            bold: boldHeading,
+            size: boldHeading ? 26 : 22,
+            font: seg.script === 'bangla' ? 'Nirmala UI' : 'Calibri',
+          }),
+      );
+    }
+
+    // Bijoy ANSI output (.docx with SutonnyMJ for Bangla runs, Calibri for English)
+    const unicodeLine = hasUnicodeBangla(line) ? line : line;
+    if (hasUnicodeBangla(unicodeLine)) {
+      return splitMixedBanglaEnglishRuns(unicodeLine).map(
+        (seg) =>
+          new TextRun({
+            text: seg.script === 'bangla' ? unicodeToBijoy(seg.text) : seg.text,
+            bold: boldHeading,
+            size: boldHeading ? 26 : 22,
+            font: seg.script === 'bangla' ? 'SutonnyMJ' : 'Calibri',
+          }),
+      );
+    }
+    return [
+      new TextRun({
+        text: line,
+        bold: boldHeading,
+        size: boldHeading ? 26 : 22,
+        font: looksLikeBijoyText(line) ? 'SutonnyMJ' : 'Calibri',
+      }),
+    ];
+  };
 
   const handleExportDocx = async () => {
     if (!editedText.trim()) return;
@@ -91,14 +153,14 @@ export default function PdfToWordTool() {
               new Paragraph({
                 heading: HeadingLevel.HEADING_2,
                 spacing: { before: 160, after: 80 },
-                children: [new TextRun({ text: line, bold: true })],
+                children: buildRunsForLine(line, true),
               }),
             );
           } else {
             children.push(
               new Paragraph({
                 spacing: { after: 100 },
-                children: [new TextRun({ text: line, size: 22 })],
+                children: buildRunsForLine(line, false),
               }),
             );
           }
@@ -112,9 +174,11 @@ export default function PdfToWordTool() {
       });
 
       const blob = await Packer.toBlob(doc);
+      const suffix =
+        outputMode === 'bijoy' ? '_bijoy_sutonny' : outputMode === 'unicode' ? '_unicode' : '';
       triggerDownload(
         blob,
-        `${fileName || 'converted'}.docx`,
+        `${fileName || 'converted'}${suffix}.docx`,
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       );
     } catch (err) {
@@ -133,7 +197,7 @@ export default function PdfToWordTool() {
         multiple={false}
         enableCamera={false}
         label="Drop a PDF file to convert into an editable Word (.docx) document"
-        hint="Extracts structured paragraphs per page locally via pdfjs-dist + docx"
+        hint="Supports Avro/Unicode Bangla (Nirmala UI), Bijoy ANSI (SutonnyMJ) & English cleanly"
         onFiles={handleFiles}
       />
 
@@ -162,12 +226,29 @@ export default function PdfToWordTool() {
                   {fileName}.pdf ({pages.length} page{pages.length > 1 ? 's' : ''})
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Review or edit extracted text below before downloading `.docx`.
+                  Detected:{' '}
+                  {detection.hasBijoy
+                    ? 'Bijoy ANSI (SutonnyMJ)'
+                    : detection.hasUnicode
+                      ? 'Avro / Unicode Bangla'
+                      : 'English / Latin'}
+                  {' '}— choose output encoding below.
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <select
+                value={outputMode}
+                onChange={(e) => setOutputMode(e.target.value as DocxOutputMode)}
+                aria-label="DOCX Output Encoding"
+                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-950 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              >
+                <option value="auto">Keep Original (Auto)</option>
+                <option value="unicode">Avro / Unicode Bangla (.docx — Nirmala UI)</option>
+                <option value="bijoy">Bijoy ANSI (.docx — SutonnyMJ)</option>
+              </select>
+
               <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
                 <input
                   type="checkbox"
@@ -181,7 +262,7 @@ export default function PdfToWordTool() {
               <button
                 type="button"
                 disabled={building || !editedText.trim()}
-                onClick={handleExportDocx}
+                onClick={() => void handleExportDocx()}
                 className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
               >
                 <Download className="h-4 w-4" />

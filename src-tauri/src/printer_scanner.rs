@@ -1167,6 +1167,139 @@ pub fn prepare_portal_staging_pack(
     )
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeWordPdfResult {
+    pub engine: String,
+    pub pdf_base64: String,
+    pub file_name: String,
+}
+
+/// Converts a .doc or .docx file to PDF natively on Windows using Microsoft Word COM
+/// (preserving 100% original Bijoy SutonnyMJ fonts, tables, headers, footers & images),
+/// with automatic fallback to LibreOffice headless if installed.
+#[tauri::command]
+pub fn convert_word_to_pdf_native(
+    app: AppHandle,
+    file_name: String,
+    base64_data: String,
+) -> Result<NativeWordPdfResult, String> {
+    let root = resolve_workspace_root(&app)?;
+    let stage_dir = strip_extended_prefix(&root.join(SCANS_DIR_NAME).join("_doc_convert"));
+    fs::create_dir_all(&stage_dir)
+        .map_err(|e| format!("Failed to create document conversion folder: {e}"))?;
+
+    let clean_b64 = base64_data
+        .split(',')
+        .next_back()
+        .unwrap_or(&base64_data)
+        .trim();
+    let bytes = BASE64
+        .decode(clean_b64)
+        .map_err(|e| format!("Invalid base64 Word document data: {e}"))?;
+
+    let safe_name = sanitize_windows_segment(&file_name, "document.docx", 100);
+    let stamp = Utc::now().format("%Y%m%d_%H%M%S_%3f").to_string();
+    let input_path = stage_dir.join(format!("{stamp}_{safe_name}"));
+    let output_pdf_name = Path::new(&safe_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| format!("{s}.pdf"))
+        .unwrap_or_else(|| "document.pdf".to_string());
+    let output_pdf_path = stage_dir.join(format!("{stamp}_{output_pdf_name}"));
+
+    fs::write(&input_path, bytes)
+        .map_err(|e| format!("Failed to stage Word document: {e}"))?;
+
+    #[cfg(target_os = "windows")]
+    {
+        // 1. Try Microsoft Word COM automation first (preserves exact Bijoy SutonnyMJ glyphs)
+        let word_script = format!(
+            r#"
+$inPath = {in_path}
+$outPath = {out_path}
+$word = $null
+$doc = $null
+try {{
+  $word = New-Object -ComObject Word.Application
+  $word.Visible = $false
+  $word.DisplayAlerts = 0
+  $doc = $word.Documents.Open($inPath, $false, $true)
+  # 17 = wdExportFormatPDF
+  $doc.ExportAsFixedFormat($outPath, 17, $false, 0, 0, 1, 1, 0, $true, $true, 0, $true, $true, $false)
+  if (Test-Path $outPath) {{ Write-Output 'MS_WORD_OK' }}
+}} catch {{
+  Write-Error $_.Exception.Message
+}} finally {{
+  if ($null -ne $doc) {{ try {{ $doc.Close($false) | Out-Null }} catch {{}} }}
+  if ($null -ne $word) {{ try {{ $word.Quit() | Out-Null }} catch {{}} }}
+}}
+"#,
+            in_path = ps_quote(&input_path.to_string_lossy()),
+            out_path = ps_quote(&output_pdf_path.to_string_lossy()),
+        );
+
+        let mut engine_used: Option<&str> = None;
+        if let Ok(out) = run_hidden_powershell(&word_script) {
+            if out.contains("MS_WORD_OK") && output_pdf_path.exists() {
+                engine_used = Some("ms-word");
+            }
+        }
+
+        // 2. Fallback to LibreOffice headless if MS Word is unavailable
+        if engine_used.is_none() {
+            let lo_candidates = [
+                PathBuf::from(r"C:\Program Files\LibreOffice\program\soffice.exe"),
+                PathBuf::from(r"C:\Program Files (x86)\LibreOffice\program\soffice.exe"),
+            ];
+            let soffice = lo_candidates.into_iter().find(|p| p.exists());
+            if let Some(bin) = soffice {
+                let mut cmd = Command::new(bin);
+                cmd.args([
+                    "--headless",
+                    "--convert-to",
+                    "pdf",
+                    "--outdir",
+                    &stage_dir.to_string_lossy(),
+                    &input_path.to_string_lossy(),
+                ])
+                .creation_flags(CREATE_NO_WINDOW);
+                let _ = cmd.output();
+
+                let lo_out = input_path.with_extension("pdf");
+                if lo_out.exists() {
+                    let _ = fs::rename(&lo_out, &output_pdf_path);
+                }
+                if output_pdf_path.exists() {
+                    engine_used = Some("libreoffice");
+                }
+            }
+        }
+
+        let _ = fs::remove_file(&input_path);
+
+        if let Some(engine) = engine_used {
+            let pdf_bytes = fs::read(&output_pdf_path)
+                .map_err(|e| format!("Failed to read exported PDF: {e}"))?;
+            let _ = fs::remove_file(&output_pdf_path);
+            return Ok(NativeWordPdfResult {
+                engine: engine.to_string(),
+                pdf_base64: BASE64.encode(pdf_bytes),
+                file_name: output_pdf_name,
+            });
+        }
+
+        let _ = fs::remove_file(&output_pdf_path);
+        Err("NATIVE_OFFICE_UNAVAILABLE: Neither Microsoft Word nor LibreOffice was found on this PC. Use the built-in Smart Bangla + English PDF mode instead.".to_string())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = fs::remove_file(&input_path);
+        Err("NATIVE_OFFICE_UNAVAILABLE: Native Word COM conversion requires Windows.".to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

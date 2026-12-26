@@ -168,7 +168,7 @@ export function Sidebar({
           Dashboard
         </span>
         <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold text-indigo-600 dark:text-indigo-300">
-          v1.3.2
+          v1.3.3
         </span>
       </div>
 

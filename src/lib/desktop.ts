@@ -1175,8 +1175,8 @@ export async function desktopDecryptCustomerFileToDisk(fullPath: string): Promis
 export async function desktopCheckAppUpdate(): Promise<AppUpdateInfo> {
   if (!isDesktopApp()) {
     return {
-      currentVersion: '1.3.2',
-      latestVersion: '1.3.2',
+      currentVersion: '1.3.3',
+      latestVersion: '1.3.3',
       updateAvailable: false,
       releaseNotes: '',
       assetName: null,
@@ -1536,6 +1536,25 @@ export async function desktopPreparePortalStagingPack(input: {
     summaryPath: `WebPreview/PortalPacks/${input.portalSlug}/${input.portalSlug}_application_data.txt`,
     savedFiles: [`${input.portalSlug}_application_data.txt`, ...input.uploadedFiles.map((f) => f.fileName)],
   };
+}
+
+export interface NativeWordPdfResult {
+  engine: 'ms-word' | 'libreoffice';
+  pdfBase64: string;
+  fileName: string;
+}
+
+export async function desktopConvertWordToPdfNative(
+  fileName: string,
+  base64Data: string,
+): Promise<NativeWordPdfResult> {
+  if (!isDesktopApp()) {
+    throw new Error('NATIVE_OFFICE_UNAVAILABLE: Desktop app required.');
+  }
+  return tauriInvoke<NativeWordPdfResult>('convert_word_to_pdf_native', {
+    fileName,
+    base64Data,
+  });
 }
 
 export async function desktopPickScanFolder(): Promise<string | null> {

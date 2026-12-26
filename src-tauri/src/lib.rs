@@ -83,6 +83,7 @@ pub fn run() {
             printer_scanner::update_print_token_status,
             printer_scanner::lookup_print_token,
             printer_scanner::prepare_portal_staging_pack,
+            printer_scanner::convert_word_to_pdf_native,
             whatsapp_supervisor::whatsapp_send_message,
             whatsapp_supervisor::whatsapp_test_ai,
             whatsapp_supervisor::whatsapp_cloud_api_test,

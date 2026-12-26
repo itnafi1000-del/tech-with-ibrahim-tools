@@ -184,6 +184,7 @@ const PHALA_BIJOY_TO_UNICODE: Record<string, string> = {
   'ª': '্র',
   '«': '্র',
   '¦': '্ব',
+  '¡': '্ব',
   '¥': '্ম',
   '¬': '্ল',
   'œ': '্ন',
@@ -195,6 +196,7 @@ const BIJOY_TO_CONJUNCT = new Map<string, string>(
 );
 
 // Additional common SutonnyMJ variants accepted on Bijoy -> Unicode decode
+// (must NOT overwrite existing BIJOY_TO_CONJUNCT entries to preserve lossless round-trips)
 const EXTRA_BIJOY_TO_CONJUNCT: Array<[string, string]> = [
   ['Kª', 'ক্র'],
   ['Mª', 'গ্র'],
@@ -203,6 +205,25 @@ const EXTRA_BIJOY_TO_CONJUNCT: Array<[string, string]> = [
   ['eª', 'ব্র'],
   ['fª', 'ভ্র'],
   ['²', 'ক্ষ্ম'],
+  ['šÍ', 'ন্ত'],
+  ['š¿', 'ন্ত্র'],
+  ['š‘', 'ন্তু'],
+  ['š’', 'ন্থ'],
+  ['›W', 'ন্ড'],
+  ['›U', 'ন্ট'],
+  ['›V', 'ন্ঠ'],
+  ['›a', 'ন্ধ'],
+  ['¸', 'গু'],
+  ['i“', 'রু'],
+  ['iƒ', 'রূ'],
+  ['k“', 'শু'],
+  ['n“', 'হু'],
+  ['g“', 'মু'],
+  ['Z¡', 'ত্ব'],
+  ['m¡', 'স্ব'],
+  ['`¡', 'দ্ব'],
+  ['e¡', 'ব্ব'],
+  ['K¡', 'ক্ব'],
 ];
 
 for (const [b, u] of EXTRA_BIJOY_TO_CONJUNCT) {
@@ -448,7 +469,7 @@ export function unicodeToBijoy(input: string): string {
 }
 
 const PRE_KARS = new Set(['w', '†', '‡', '‰']);
-const POST_KARS = new Set(['v', 'x', 'y', 'z', '~', '„', '…', 'Š']);
+const POST_KARS = new Set(['v', 'x', 'y', 'z', '~', '„', '…', 'Š', '“', '‘', 'ƒ']);
 
 function mergeBijoyKar(pre: string, post: string): string {
   if ((pre === '†' || pre === '‡') && post === 'v') return 'ো';
@@ -467,9 +488,12 @@ function decodePostKar(post: string): string {
       return 'ী';
     case 'y':
     case 'z':
+    case '“':
+    case '‘':
       return 'ু';
     case '~':
     case '„':
+    case 'ƒ':
       return 'ূ';
     case '…':
       return 'ৃ';
@@ -634,4 +658,109 @@ export function bijoyToUnicode(input: string): string {
   }
 
   return out;
+}
+
+const BIJOY_FONT_PATTERNS = [
+  'sutonny',
+  'sulekha',
+  'tonny',
+  'boishakhi',
+  'chitra',
+  'dhansiri',
+  'kanak',
+  'moina',
+  'purbachal',
+  'rupsa',
+  'shapla',
+  'tista',
+  'bijoy',
+];
+
+export function isBijoyFontName(fontName?: string): boolean {
+  if (!fontName) return false;
+  const lc = fontName.trim().toLowerCase();
+  if (!lc) return false;
+  // Unicode variants like SutonnyOMJ are OpenType Unicode Bangla, NOT ANSI Bijoy
+  if (lc.includes('omj') || lc.includes('unicode') || lc.includes('solaiman') || lc.includes('kalpurush') || lc.includes('nikosh') || lc.includes('vrinda') || lc.includes('nirmala')) {
+    return false;
+  }
+  if (BIJOY_FONT_PATTERNS.some((p) => lc.includes(p))) {
+    return true;
+  }
+  // Common legacy Bijoy ANSI fonts end with "MJ" (e.g. "ArjunMJ", "SushreeMJ", "KongshaMJ")
+  return /\bmj\b|mj$/i.test(lc);
+}
+
+export function hasUnicodeBangla(text: string): boolean {
+  return /[\u0980-\u09FF]/.test(text);
+}
+
+export function looksLikeBijoyText(text: string): boolean {
+  if (!text || hasUnicodeBangla(text)) return false;
+  // Strong ANSI markers that rarely appear in normal English prose
+  const specialMarkers = (text.match(/[†‡‰©ª«¨Öš›”¶Á¸¡ƒ“‘„…Š¦¥¬œÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ]/g) ?? []).length;
+  if (specialMarkers >= 2) return true;
+  if (specialMarkers >= 1 && /[A-Za-z`~^_|&]/.test(text)) return true;
+  // Classic SutonnyMJ multi-char words
+  if (/\b(evsjv|evsjv‡`k|Avwg|Avgvi|‡Zvgvi|wK|bv|n‡q|K‡i|Rb¨|ZvwiL|bvg|wVKvbv)\b/.test(text)) {
+    return true;
+  }
+  return false;
+}
+
+export interface MixedScriptSegment {
+  script: 'bangla' | 'other';
+  text: string;
+}
+
+/**
+ * Splits mixed Unicode Bangla + English text into script runs so English words,
+ * emails, and URLs remain untouched while Bangla runs convert cleanly.
+ */
+export function splitMixedBanglaEnglishRuns(text: string): MixedScriptSegment[] {
+  if (!text) return [];
+  const segments: MixedScriptSegment[] = [];
+  let currentScript: 'bangla' | 'other' | null = null;
+  let buf = '';
+
+  const isBanglaChar = (ch: string) => /[\u0980-\u09FF]/.test(ch);
+  const isNeutral = (ch: string) => /[\s.,:;!?\-()[\]/'"0-9]/.test(ch);
+
+  for (const ch of text) {
+    let target: 'bangla' | 'other';
+    if (isBanglaChar(ch)) {
+      target = 'bangla';
+    } else if (isNeutral(ch) && currentScript === 'bangla') {
+      // Keep Bangla-adjacent punctuation/digits inside the Bangla run when appropriate
+      target = 'bangla';
+    } else {
+      target = 'other';
+    }
+
+    if (currentScript === null) {
+      currentScript = target;
+      buf = ch;
+    } else if (target === currentScript) {
+      buf += ch;
+    } else {
+      segments.push({ script: currentScript, text: buf });
+      currentScript = target;
+      buf = ch;
+    }
+  }
+
+  if (currentScript !== null && buf) {
+    segments.push({ script: currentScript, text: buf });
+  }
+  return segments;
+}
+
+export function convertMixedUnicodeToBijoy(text: string, preserveEnglish = true): string {
+  if (!text) return '';
+  if (!preserveEnglish) {
+    return unicodeToBijoy(text);
+  }
+  return splitMixedBanglaEnglishRuns(text)
+    .map((seg) => (seg.script === 'bangla' ? unicodeToBijoy(seg.text) : seg.text))
+    .join('');
 }
